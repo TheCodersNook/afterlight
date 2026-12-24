@@ -3,6 +3,11 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js';
+import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
+import { GraphicsFx } from './gfx/environment';
+import { ColorGradeShader } from './gfx/post';
 import {
   BUILD_BY_ID,
   BUILD_ITEMS,
@@ -151,6 +156,10 @@ export class Game {
   readonly camera: THREE.PerspectiveCamera;
   readonly composer: EffectComposer;
   readonly bloom: UnrealBloomPass;
+  readonly ssao: SSAOPass;
+  readonly bokeh: BokehPass;
+  readonly colorGrade: ShaderPass;
+  readonly fx: GraphicsFx;
   readonly world: World;
   readonly ui: UI;
   readonly audio = new AudioEngine();
@@ -247,7 +256,13 @@ export class Game {
     this.world.attachFlashlight(this.camera);
     this.world.setFlashlight(false, false, false);
 
-    // Post-processing: HDR render target with MSAA, bloom, tone mapping.
+    // Procedural rendering layer: weathered PBR, pond refraction + caustics,
+    // fractal trees, boulders, ruins, wind particles, volumetric shafts,
+    // image-based GI probe and bounce lights.
+    this.fx = new GraphicsFx(this.scene, this.camera, this.renderer, this.world);
+
+    // Post-processing chain: HDR MSAA -> SSAO -> bloom -> depth of field ->
+    // tone map/sRGB -> display-space colour grading.
     const rt = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
       samples: 4,
@@ -256,9 +271,28 @@ export class Game {
     this.composer.setPixelRatio(pr);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+
+    this.ssao = new SSAOPass(this.scene, this.camera, window.innerWidth, window.innerHeight);
+    this.ssao.kernelRadius = 10;
+    this.ssao.minDistance = 0.002;
+    this.ssao.maxDistance = 0.085;
+    this.ssao.output = SSAOPass.OUTPUT.Default;
+    this.composer.addPass(this.ssao);
+
     this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.5, 0.6, 0.72);
     this.composer.addPass(this.bloom);
+
+    this.bokeh = new BokehPass(this.scene, this.camera, {
+      focus: 8,
+      aperture: 0.0003,
+      maxblur: 0.005,
+    });
+    this.composer.addPass(this.bokeh);
+
     this.composer.addPass(new OutputPass());
+
+    this.colorGrade = new ShaderPass(ColorGradeShader);
+    this.composer.addPass(this.colorGrade);
 
     this.ui = new UI({
       onStartNew: () => this.handleStartNew(),
@@ -597,6 +631,7 @@ export class Game {
     this.state.player = { ...this.state.player };
 
     if (fresh) {
+      this.world.clearBuilds();
       this.player.x = 0;
       this.player.z = 5.5;
       this.yaw = 0;
@@ -615,7 +650,7 @@ export class Game {
     this.nextBuildId = this.state.builds.length + 1;
     this.world.resetResources();
     this.world.applyNight(this.state.night, this.state);
-    if (this.state.inRelay) this.world.setRelayActive(true);
+    this.world.setRelayActive(this.state.inRelay);
     this.world.spawnHollows(this.state.night);
     this.world.setFlashlight(true, this.state.flashlightOn, this.state.inRelay);
 
@@ -1279,6 +1314,90 @@ export class Game {
   /* ------------------------------------------------------------------ */
 
   private lookDir = new THREE.Vector3(0, 0, -1);
+  private gradeState = {
+    focus: 8,
+    lift: [0, 0, 0],
+    gain: [1, 1, 1],
+    shadow: [0, 0, 0],
+    highlight: [0, 0, 0],
+    contrast: 1.06,
+    saturation: 1.04,
+    vignette: 0.32,
+    grain: 0.028,
+    aberration: 0.0014,
+  };
+
+  /**
+   * Per-frame cinematic controls: dynamic depth of field plus theme-driven
+   * colour grading (lift/gain, split toning, contrast, saturation, vignette).
+   */
+  private updatePostFx(inRelay: boolean): void {
+    const title = this.mode === 'title';
+    const night = clamp(this.state.night, 1, 3);
+    const gs = this.gradeState;
+    const target = {
+      focus: title ? 6.4 : inRelay ? 4.8 : 8.2,
+      lift: title ? [0.004, 0.008, 0.013] : inRelay ? [0.0, 0.008, 0.006] : [0.0, 0.006, 0.011],
+      gain: title
+        ? [1.02, 1.01, 0.992]
+        : inRelay
+          ? [0.98, 1.02, 1.0]
+          : night === 2
+            ? [1.0, 1.018, 1.022]
+            : night >= 3
+              ? [1.034, 1.006, 0.976]
+              : [1.024, 1.015, 0.988],
+      shadow: inRelay
+        ? [0.0, 0.03, 0.024]
+        : night === 2
+          ? [0.018, 0.008, 0.048]
+          : night >= 3
+            ? [0.032, 0.0, 0.036]
+            : [0.0, 0.022, 0.042],
+      highlight: inRelay
+        ? [0.018, 0.038, 0.036]
+        : night === 2
+          ? [0.0, 0.032, 0.04]
+          : night >= 3
+            ? [0.055, 0.024, 0.008]
+            : [0.04, 0.025, 0.0],
+      contrast: title ? 1.075 : inRelay ? 1.085 : 1.062,
+      saturation: title ? 1.06 : inRelay ? 0.98 : night >= 3 ? 1.07 : 1.045,
+      vignette: title ? 0.36 : inRelay ? 0.42 : 0.3,
+      grain: title ? 0.03 : 0.025,
+      aberration: title ? 0.0017 : inRelay ? 0.0022 : 0.0014,
+    };
+    const k = 0.07;
+    gs.focus += (target.focus - gs.focus) * k;
+    for (let i = 0; i < 3; i++) {
+      gs.lift[i] += (target.lift[i] - gs.lift[i]) * k;
+      gs.gain[i] += (target.gain[i] - gs.gain[i]) * k;
+      gs.shadow[i] += (target.shadow[i] - gs.shadow[i]) * k;
+      gs.highlight[i] += (target.highlight[i] - gs.highlight[i]) * k;
+    }
+    gs.contrast += (target.contrast - gs.contrast) * k;
+    gs.saturation += (target.saturation - gs.saturation) * k;
+    gs.vignette += (target.vignette - gs.vignette) * k;
+    gs.grain += (target.grain - gs.grain) * k;
+    gs.aberration += (target.aberration - gs.aberration) * k;
+
+    const bu = this.bokeh.uniforms as unknown as Record<string, { value: number }>;
+    bu.focus.value = gs.focus;
+    bu.aperture.value = title ? 0.00058 : inRelay ? 0.00034 : 0.0003;
+    bu.maxblur.value = title ? 0.0078 : inRelay ? 0.0042 : 0.0048;
+
+    const gu = this.colorGrade.uniforms;
+    gu.uTime.value = this.elapsed;
+    gu.uLift.value = gs.lift;
+    gu.uGain.value = gs.gain;
+    gu.uShadowTint.value = gs.shadow;
+    gu.uHighlightTint.value = gs.highlight;
+    gu.uContrast.value = gs.contrast;
+    gu.uSaturation.value = gs.saturation;
+    gu.uVignette.value = gs.vignette;
+    gu.uGrain.value = gs.grain;
+    gu.uAberration.value = gs.aberration;
+  }
 
   private loop = (): void => {
     this.frameHandle = requestAnimationFrame(this.loop);
@@ -1290,6 +1409,9 @@ export class Game {
     if (this.mode === 'title') {
       this.updateTitleCamera();
       this.world.updateVisuals(realDt, this.elapsed, this.camera.position, false);
+      this.fx.update(realDt, this.elapsed, this.camera.position, false, true, false);
+      this.fx.prepareRefraction(this.renderer, this.camera, true);
+      this.updatePostFx(false);
       if (this.audio.ready) {
         this.audio.update(realDt, { fire: 0, danger: 0, cold: 0, inRelay: false });
       }
@@ -1300,7 +1422,11 @@ export class Game {
     if (this.simRunning) {
       this.updateGame(realDt);
     }
-    this.world.updateVisuals(realDt, this.elapsed, this.camera.position, this.state.inRelay);
+    const inRelay = this.state.inRelay;
+    this.world.updateVisuals(realDt, this.elapsed, this.camera.position, inRelay);
+    this.fx.update(realDt, this.elapsed, this.camera.position, inRelay, false, this.world.isFlashlightOn());
+    this.fx.prepareRefraction(this.renderer, this.camera, !inRelay);
+    this.updatePostFx(inRelay);
     if (this.audio.ready) {
       const safe = this.world.getSafeStatus(this.player.x, this.player.z, this.state.inRelay);
       this.audio.update(realDt, {
@@ -1835,6 +1961,15 @@ export class Game {
         g.ui.closeModal();
         g.handleChooseEnding(e);
       },
+      graphics: () => ({
+        ...g.fx.getDebugInfo(),
+        postPasses: g.composer.passes.map((p) => p.constructor.name),
+        depthOfField: !!g.bokeh && !!g.composer.passes.includes(g.bokeh),
+        colorGrading: !!g.colorGrade && !!g.composer.passes.includes(g.colorGrade),
+        ambientOcclusionPass: !!g.ssao && !!g.composer.passes.includes(g.ssao),
+        gradeFocus: g.gradeState.focus,
+        bokehFocus: (g.bokeh.uniforms as unknown as Record<string, { value: number }>).focus.value,
+      }),
     };
     (window as unknown as { __afterlight?: unknown }).__afterlight = api;
   }

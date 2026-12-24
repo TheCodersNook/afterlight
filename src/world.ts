@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BUILD_BY_ID, LANDMARKS, NODE_LABEL, RESOURCE_YIELD, WORLD_RADIUS } from './data';
+import { BUILD_BY_ID, LANDMARKS, NODE_LABEL, POND, RESOURCE_YIELD, WORLD_RADIUS } from './data';
 import type { BuildType, CoreId, GameState, PlacedBuild, ResourceKey } from './types';
 import { clamp, dist2D, distToSegment, lerp, mulberry32, rawTerrain, smoothstep } from './noise';
 import { buildFootprint, createBuildMesh, ECHO_EDGE_MAT, setGhostValid as applyGhostValidity, SHARED } from './builders';
@@ -19,6 +19,11 @@ import {
   type TowerBuild,
 } from './structures';
 import { makeGlowTexture } from './textures';
+import {
+  addSubsurface,
+  addWindSway,
+  weatherMaterial,
+} from './gfx/materials';
 
 export type NodeType = ResourceKey;
 export type LandmarkKey = keyof typeof LANDMARKS;
@@ -117,7 +122,7 @@ interface Hollow {
 }
 
 interface Feature {
-  key: LandmarkKey;
+  key: LandmarkKey | 'pond';
   x: number;
   z: number;
   flatR: number;
@@ -126,7 +131,7 @@ interface Feature {
   h: number;
 }
 
-interface NightTheme {
+export interface NightTheme {
   fog: number;
   fogDensity: number;
   skyTop: number;
@@ -250,7 +255,9 @@ export class World {
 
   // Terrain and forest
   private features: Feature[] = [];
-  private featureByKey = new Map<LandmarkKey, Feature>();
+  private featureByKey = new Map<LandmarkKey | 'pond', Feature>();
+  private envObstacles: Array<{ x: number; z: number; r: number }> = [];
+  private pondFloorY = 0;
   private terrain!: THREE.Mesh;
   private trees: TreeData[] = [];
   private trunkMesh!: THREE.InstancedMesh;
@@ -365,6 +372,21 @@ export class World {
       this.features.push(f);
       this.featureByKey.set(d.key, f);
     }
+    // Carved pond basin: a flat floor ringed by a sloped bank, treated like a
+    // clearing so trees, grass, rocks and resource nodes stay out of the water.
+    const pondH = rawTerrain(POND.x, POND.z) - POND.depth;
+    const pond: Feature = {
+      key: 'pond',
+      x: POND.x,
+      z: POND.z,
+      flatR: POND.floorR,
+      blend: POND.blend,
+      clearR: POND.clearR,
+      h: pondH,
+    };
+    this.features.push(pond);
+    this.featureByKey.set('pond', pond);
+    this.pondFloorY = pondH;
   }
 
   terrainHeight(x: number, z: number): number {
@@ -735,6 +757,9 @@ export class World {
       const t = this.trees[i];
       if (dist2D(x, z, t.x, t.z) < 2.7) return false;
     }
+    for (const o of this.envObstacles) {
+      if (dist2D(x, z, o.x, o.z) < o.r + 2.2) return false;
+    }
     return true;
   }
 
@@ -781,6 +806,8 @@ export class World {
     const count = this.trees.length;
     const trunkGeo = new THREE.CylinderGeometry(0.26, 0.4, 1, 6);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96 });
+    weatherMaterial(trunkMat, 'bark');
+    addWindSway(trunkMat, { amount: 0.022, heightMin: 0.0, heightMax: 0.5, frequency: 1.15 });
     this.trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
     this.trunkMesh.castShadow = true;
     this.trunkMesh.receiveShadow = false;
@@ -792,6 +819,9 @@ export class World {
       roughness: 1,
       flatShading: true,
     });
+    weatherMaterial(foliageMat, 'leaf');
+    addWindSway(foliageMat, { amount: 0.058, heightMin: -0.5, heightMax: 0.5, frequency: 1.55 });
+    addSubsurface(foliageMat, { color: 0x4fb894, strength: 0.58, power: 2.35 });
     const coneGeo = new THREE.ConeGeometry(1, 1, 7);
     for (let l = 0; l < 3; l++) {
       const mesh = new THREE.InstancedMesh(coneGeo, foliageMat, count);
@@ -827,6 +857,9 @@ export class World {
     // Low shrubs
     const bushGeo = new THREE.IcosahedronGeometry(1, 1);
     const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+    weatherMaterial(bushMat, 'leaf');
+    addWindSway(bushMat, { amount: 0.05, heightMin: 0.0, heightMax: 1.0, frequency: 1.7 });
+    addSubsurface(bushMat, { color: 0x58bf92, strength: 0.48, power: 2.3 });
     const bushCount = 300;
     const bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushCount);
     bushes.receiveShadow = true;
@@ -859,6 +892,9 @@ export class World {
     const grassGeo = new THREE.ConeGeometry(0.085, 0.72, 3);
     grassGeo.translate(0, 0.36, 0);
     const grassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+    weatherMaterial(grassMat, 'leaf');
+    addWindSway(grassMat, { amount: 0.17, heightMin: 0.04, heightMax: 0.72, frequency: 2.1 });
+    addSubsurface(grassMat, { color: 0x5fc68a, strength: 0.5, power: 2.2 });
     const grassCount = 1500;
     const grass = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
     let gi = 0;
@@ -889,6 +925,7 @@ export class World {
     // Scatter rocks
     const rockGeo = new THREE.DodecahedronGeometry(0.6, 0);
     const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true });
+    weatherMaterial(rockMat, 'rock');
     const rockCount = 34;
     const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
     rocks.castShadow = true;
@@ -1551,6 +1588,12 @@ export class World {
       if (dx < hw + t.radius + 0.15 && dz < hd + t.radius + 0.15) return 'A tree is in the way.';
     }
 
+    // Procedural boulders, elder tree roots and ruin stones
+    for (const o of this.envObstacles) {
+      const rr = o.r + Math.max(hw, hd) * 0.85 + margin;
+      if (Math.hypot(x - o.x, z - o.z) < rr) return 'A rock or ancient root is in the way.';
+    }
+
     // Landmark and relay colliders
     for (const c of this.staticColliders) {
       if (!c.active()) continue;
@@ -1589,6 +1632,17 @@ export class World {
 
   setGhostValid(valid: boolean): void {
     if (this.ghost) applyGhostValidity(this.ghost, valid);
+  }
+
+  /** Remove every player-built structure (fresh session / new game). */
+  clearBuilds(): void {
+    for (const b of this.placedBuilds) {
+      this.scene.remove(b.group);
+    }
+    this.placedBuilds.length = 0;
+    this.fires.length = 0;
+    this.ghost = null;
+    this.focusedNode = null;
   }
 
   addBuild(data: PlacedBuild): PlacedBuildObject {
@@ -1696,6 +1750,57 @@ export class World {
     return obj;
   }
 
+  /* ------------------------------------------------------------------ */
+  /* ENVIRONMENT / GRAPHICS HOOKS                                        */
+  /* ------------------------------------------------------------------ */
+
+  addEnvObstacle(x: number, z: number, r: number): void {
+    this.envObstacles.push({ x, z, r });
+  }
+
+  /**
+   * Placement query for procedural set dressing (fractal trees, boulders, ruins).
+   * The pond clearing can be ignored for shoreline rocks and reeds.
+   */
+  isEnvSpotFree(x: number, z: number, r: number, ignorePondClearing = false): boolean {
+    if (Math.hypot(x, z) > WORLD_RADIUS - 6) return false;
+    if (this.distanceToPaths(x, z) < r + (ignorePondClearing ? 1.5 : 2.2)) return false;
+    for (const f of this.features) {
+      if (ignorePondClearing && f.key === 'pond') continue;
+      if (dist2D(x, z, f.x, f.z) < f.clearR + r * 0.6 + 0.4) return false;
+    }
+    for (const t of this.trees) {
+      if (dist2D(x, z, t.x, t.z) < t.radius + r + 1.0) return false;
+    }
+    for (const o of this.envObstacles) {
+      if (dist2D(x, z, o.x, o.z) < o.r + r + 0.55) return false;
+    }
+    for (const c of this.staticColliders) {
+      if (!c.active()) continue;
+      const b = c.box;
+      if (x > b.minX - r - 1 && x < b.maxX + r + 1 && z > b.minZ - r - 1 && z < b.maxZ + r + 1) return false;
+    }
+    for (const b of this.placedBuilds) {
+      if (dist2D(x, z, b.data.x, b.data.z) < r + 2.0) return false;
+    }
+    for (const n of this.nodes) {
+      if (n.active && dist2D(x, z, n.x, n.z) < r + 1.6) return false;
+    }
+    return true;
+  }
+
+  getPondFloorY(): number {
+    return this.pondFloorY;
+  }
+
+  getFires(): FireInfo[] {
+    return this.fires;
+  }
+
+  isFlashlightOn(): boolean {
+    return this.flashlightOn;
+  }
+
   getSafeStatus(px: number, pz: number, inRelay: boolean): SafeStatus {
     if (inRelay) return { safe: true, safeRadius: 99, fireLevel: 0.5, nearFire: true };
     let safe = false;
@@ -1777,6 +1882,18 @@ export class World {
           z = t.z + (dz / dist) * rr;
         }
       }
+      // Procedural environmental obstacles (boulders, fractal trunks, ruin stones)
+      for (const o of this.envObstacles) {
+        const dx = x - o.x;
+        const dz = z - o.z;
+        const rr = o.r + radius;
+        const dsq = dx * dx + dz * dz;
+        if (dsq < rr * rr) {
+          const dist = Math.sqrt(dsq) || 0.001;
+          x = o.x + (dx / dist) * rr;
+          z = o.z + (dz / dist) * rr;
+        }
+      }
       // Static active colliders
       for (const c of this.staticColliders) {
         if (!c.active()) continue;
@@ -1810,7 +1927,7 @@ export class World {
     camera.add(rig);
     this.flashlightRig = rig;
 
-    const spot = new THREE.SpotLight(0xd4e8ff, 105, 42, 0.56, 0.68, 1.42);
+    const spot = new THREE.SpotLight(0xd4e8ff, 88, 42, 0.56, 0.68, 1.42);
     spot.position.set(0.18, -0.16, 0.02);
     spot.target.position.set(0.02, -0.03, -12);
     spot.castShadow = true;

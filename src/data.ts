@@ -23,6 +23,19 @@ export const LANDMARKS = {
 
 export type LandmarkKey = keyof typeof LANDMARKS;
 
+// The Moonwell pond south-west of camp. World.setupFeatures turns this into a
+// carved basin with a flattened floor; the graphics layer fills it with water.
+export const POND = {
+  x: -24,
+  z: 13,
+  floorR: 5.6,
+  blend: 5.5,
+  clearR: 11.2,
+  depth: 1.55,
+  waterRadius: 9.4,
+  waterDepth: 0.95,
+} as const;
+
 export const START_INVENTORY: Inventory = {
   wood: 5,
   stone: 3,

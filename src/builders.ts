@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { BuildType } from './types';
+import { weatherMaterial } from './gfx/materials';
 
 export type BuildMeshMode = 'real' | 'echo' | 'ghost';
 
@@ -144,6 +145,19 @@ const ghostBad = new THREE.MeshBasicMaterial({
   opacity: 0.28,
   depthWrite: false,
 });
+
+// Weathered PBR texture sets for every real building material.
+const std = (m: THREE.Material) => m as THREE.MeshStandardMaterial;
+weatherMaterial(std(realMats.wood), 'wood');
+weatherMaterial(std(realMats.woodLight), 'wood');
+weatherMaterial(std(realMats.woodDark), 'woodDark');
+weatherMaterial(std(realMats.roof), 'roof');
+weatherMaterial(std(realMats.stone), 'stone');
+weatherMaterial(std(realMats.stoneDark), 'stone');
+weatherMaterial(std(realMats.metal), 'metal');
+weatherMaterial(std(realMats.metalDark), 'metal');
+weatherMaterial(std(realMats.fabric), 'fabric');
+weatherMaterial(std(realMats.fabricDark), 'fabric');
 
 export const SHARED = realMats;
 export const ECHO_SHARED = echoMats;
