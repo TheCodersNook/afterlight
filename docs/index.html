@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#05090b" />
+    <meta
+      name="description"
+      content="AFTERLIGHT — a first-person survival mystery. Build a cabin, survive the night, and uncover why the forest copies you. The forest remembers."
+    />
+    <title>AFTERLIGHT — The forest remembers.</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <script type="module" crossorigin src="./assets/index-BCq9Tieg.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-D3l6-wcE.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene" aria-label="AFTERLIGHT first-person forest"></canvas>
+      <div class="fx fx-vignette"></div>
+      <div class="fx fx-grain"></div>
+      <div class="fx fx-status" id="fx-status"></div>
+
+      <!-- ============================== HUD ============================== -->
+      <div id="hud" class="hud hidden">
+        <div class="hud-top-left">
+          <div class="brand-line"><span class="brand-mark"></span> AFTERLIGHT <span class="brand-sub">FIELD LINK 09</span></div>
+          <div class="night-row">
+            <span id="hud-night">NIGHT 01</span>
+            <span class="night-slash">/</span>
+            <span id="hud-night-title">THE SIGNAL</span>
+          </div>
+          <div class="dawn-row">
+            <div class="dawn-track"><div id="hud-dawn-fill" class="dawn-fill"></div></div>
+            <span id="hud-dawn-time">06:00 TO DAWN</span>
+          </div>
+          <div class="objective-card">
+            <div class="eyebrow">CURRENT THREAD</div>
+            <div id="hud-objective" class="objective-text">Recover Echo Core Alpha</div>
+            <div class="objective-meta">
+              <span id="hud-objective-detail">Ranger Station 07 · north trail</span>
+              <span id="hud-objective-dist"></span>
+            </div>
+          </div>
+          <div class="memory-chip">
+            <div class="memory-head"><span>FOREST IMITATION</span><strong id="hud-imitation">0%</strong></div>
+            <div class="memory-bars" id="hud-memory-bars"></div>
+          </div>
+        </div>
+
+        <div class="compass-wrap">
+          <div class="compass" id="compass">
+            <div class="compass-line"></div>
+            <div id="compass-labels"></div>
+            <div id="compass-home" class="compass-marker home"><span class="home-dot"></span><span class="m-label">CAMP</span></div>
+            <div id="compass-target" class="compass-marker target">
+              <span class="diamond"></span>
+              <span class="m-label" id="compass-target-label">RANGER</span>
+            </div>
+            <div class="compass-notch"></div>
+          </div>
+          <div id="compass-caption" class="compass-caption">RANGER STATION 07 · 48 M</div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="vitals">
+            <div class="vital" data-vital="warmth">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c1.8 4 5.2 5.2 5.2 9.4a5.2 5.2 0 0 1-10.4 0c0-2 .9-3.2 2.1-4.2.2 1.4.9 2.1 1.9 2.6-.1-2.7.3-5.2 1.2-7.8Z" /></svg>
+              <span class="v-label">Warmth</span>
+              <div class="v-track"><div class="v-fill" id="vital-warmth"></div></div>
+              <span class="v-num" id="vital-warmth-num">100</span>
+            </div>
+            <div class="vital" data-vital="hunger">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16a8 8 0 0 1-16 0Zm4.2-3.2c0-1.7 1.5-1.8 1.5-3.6m3.2 3.6c0-1.7 1.5-1.8 1.5-3.6" /></svg>
+              <span class="v-label">Hunger</span>
+              <div class="v-track"><div class="v-fill" id="vital-hunger"></div></div>
+              <span class="v-num" id="vital-hunger-num">100</span>
+            </div>
+            <div class="vital" data-vital="resolve">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.8-5.8 9.5-5.8S21.5 12 21.5 12s-3.8 5.8-9.5 5.8S2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.4" /></svg>
+              <span class="v-label">Resolve</span>
+              <div class="v-track"><div class="v-fill" id="vital-resolve"></div></div>
+              <span class="v-num" id="vital-resolve-num">100</span>
+            </div>
+            <div class="vital" data-vital="health">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.2S4.8 15.7 4.8 10.4A4.1 4.1 0 0 1 12 7.9a4.1 4.1 0 0 1 7.2 2.5c0 5.3-7.2 9.8-7.2 9.8Z" /></svg>
+              <span class="v-label">Body</span>
+              <div class="v-track"><div class="v-fill" id="vital-health"></div></div>
+              <span class="v-num" id="vital-health-num">100</span>
+            </div>
+          </div>
+          <div class="cores-row">
+            <span class="eyebrow">ECHO CORES</span>
+            <div id="hud-cores" class="core-pips"><i></i><i></i><i></i></div>
+          </div>
+        </div>
+
+        <div class="radio-panel" id="radio-panel">
+          <div class="radio-top">
+            <div class="radio-station"><span class="radio-led"></span><span>FIELD RADIO · 87.6</span></div>
+            <div class="radio-wave" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            </div>
+          </div>
+          <div class="radio-speaker"><span id="radio-speaker">CARRIER WAVE</span><span id="radio-status">LISTENING</span></div>
+          <p id="radio-text" class="radio-text">Only the wind on this channel.</p>
+          <div class="radio-foot"><span><kbd>R</kbd> RADIO PULSE</span><span id="radio-pulse">READY</span></div>
+        </div>
+
+        <div class="hud-bottom-right">
+          <div id="inventory" class="inventory"></div>
+          <div class="hud-hints">
+            <span><kbd>B</kbd> BUILD</span>
+            <span><kbd>TAB</kbd> JOURNAL</span>
+            <span><kbd>G</kbd> EAT</span>
+            <span><kbd>F</kbd> LIGHT</span>
+          </div>
+        </div>
+
+        <div id="crosshair" class="crosshair"><span></span></div>
+        <div id="build-banner" class="build-banner hidden">
+          <div class="bb-top"><span class="eyebrow">BUILD MODE</span><strong id="build-banner-name">CAMPFIRE</strong></div>
+          <div class="bb-hint"><kbd>LMB</kbd> PLACE <span>·</span> <kbd>RMB</kbd> CANCEL <span>·</span> <kbd>B</kbd> WORKBENCH</div>
+          <div id="build-banner-msg" class="build-banner-msg"></div>
+        </div>
+        <div id="prompt" class="prompt hidden"><kbd>E</kbd><span id="prompt-text"></span></div>
+        <div id="toasts" class="toasts" aria-live="polite"></div>
+        <div class="hud-tag">BLACKPINE FOREST · FIELD BUILD 01</div>
+      </div>
+
+      <!-- ============================= TITLE ============================= -->
+      <main id="title-screen" class="title-screen">
+        <header class="title-top">
+          <div class="title-top-left">
+            <span class="brand-mark"></span>
+            <span class="ttl-name">AFTERLIGHT</span>
+            <span class="ttl-divider"></span>
+            <span class="ttl-meta">BLACKPINE FOREST / FIELD BUILD 01</span>
+          </div>
+          <div class="title-top-right">
+            <button id="btn-title-manual" class="title-link" type="button">FIELD MANUAL</button>
+            <button id="btn-title-sound" class="title-link" type="button">SOUND: ON</button>
+          </div>
+        </header>
+
+        <section class="title-main">
+          <div class="title-copy">
+            <div class="title-eyebrow"><span></span> A FIRST-PERSON SURVIVAL MYSTERY</div>
+            <h1 class="title-logo" aria-label="AFTERLIGHT"><span>AFTER</span><em>LIGHT</em></h1>
+            <p class="title-tagline">The forest remembers.</p>
+            <p class="title-lede">
+              You wake with a flashlight, a strange radio, and no memory. Every night, the forest rebuilds itself around you:
+              copying your paths, your camp, your idea of home.
+            </p>
+            <div class="title-actions">
+              <button id="btn-start" class="btn primary" type="button">
+                <span id="btn-start-label">ENTER THE FOREST</span>
+                <span class="btn-arrow" aria-hidden="true">→</span>
+              </button>
+              <button id="btn-continue" class="btn ghost hidden" type="button">
+                <span>CONTINUE JOURNEY</span>
+                <span class="btn-arrow" aria-hidden="true">→</span>
+              </button>
+            </div>
+            <div class="title-note" id="title-save-note">Three nights. One cabin. One way out.</div>
+            <div class="title-features">
+              <div class="feature">
+                <span class="f-num">01</span>
+                <strong>BUILD</strong>
+                <p>Raise a cabin, light fires, and set wards from what the forest gives you.</p>
+              </div>
+              <div class="feature">
+                <span class="f-num">02</span>
+                <strong>EXPLORE</strong>
+                <p>Follow the radio to a ranger station, a relay tower, and an echo of your own home.</p>
+              </div>
+              <div class="feature">
+                <span class="f-num">03</span>
+                <strong>SURVIVE</strong>
+                <p>Guard your warmth, your food, and your mind against what walks between the pines.</p>
+              </div>
+              <div class="feature">
+                <span class="f-num">04</span>
+                <strong>ADAPT</strong>
+                <p>Each night the map changes. It copies what you show it. Give it nothing easy.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="title-radio">
+          <div class="tr-top"><span>INCOMING TRANSMISSION</span><span>87.6 MHz</span></div>
+          <div class="tr-wave" aria-hidden="true">
+            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          </div>
+          <p>“Do not trust the path behind you. It is already learning it.”</p>
+          <div class="tr-foot"><span>— WREN, UNKNOWN FREQUENCY</span><span class="tr-night">NIGHT 01 / THE SIGNAL</span></div>
+        </aside>
+
+        <footer class="title-bottom">
+          <div class="title-keys">
+            <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> MOVE</span>
+            <span><kbd>MOUSE</kbd> LOOK</span>
+            <span><kbd>E</kbd> INTERACT</span>
+            <span><kbd>B</kbd> BUILD</span>
+            <span><kbd>TAB</kbd> JOURNAL</span>
+            <span><kbd>F</kbd> FLASHLIGHT</span>
+          </div>
+          <div class="title-foot-meta">A playable vertical slice · Best with headphones · Desktop recommended</div>
+        </footer>
+      </main>
+
+      <!-- ======================= NIGHT TRANSITION ======================= -->
+      <div id="night-overlay" class="night-overlay" aria-live="polite">
+        <div class="night-inner">
+          <div class="night-kicker" id="night-kicker">NIGHT 02</div>
+          <h2 id="night-title">THE REFLECTION</h2>
+          <p id="night-line">It has started to copy what you build.</p>
+          <ul id="night-lines"></ul>
+          <button id="night-continue" class="text-btn" type="button">CONTINUE <span>→</span></button>
+        </div>
+      </div>
+
+      <div id="fade" class="fade" aria-hidden="true"></div>
+      <div id="modal-root" class="modal-root hidden" role="dialog" aria-modal="true"></div>
+      <div id="ending-root" class="ending-root hidden"></div>
+    </div>
+  </body>
+</html>

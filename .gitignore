@@ -1,0 +1,7 @@
+node_modules
+.DS_Store
+*.local
+.vite
+test-results
+playwright-report
+qa
