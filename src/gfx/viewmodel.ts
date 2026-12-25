@@ -44,19 +44,21 @@ export class ViewModel {
   constructor(camera: THREE.PerspectiveCamera) {
     this.camera = camera;
     this.root.name = 'first-person-viewmodel';
-    this.root.position.set(0.225, -0.175, -0.52);
+    this.root.position.set(0.215, -0.152, -0.5);
     this.root.scale.setScalar(0.92);
     camera.add(this.root);
     this.root.add(this.rig);
-    this.rig.rotation.set(0.05, 0.105, -0.2);
+    // More side-on than before so the barrel, grip and gloved fingers read
+    // clearly instead of looking down the end of a tube.
+    this.rig.rotation.set(0.09, 0.3, -0.32);
 
     const metal = new THREE.MeshStandardMaterial({
       color: 0x2c353c,
       metalness: 0.88,
       roughness: 0.32,
-      emissive: 0x101820,
+      emissive: 0x18242e,
       emissiveIntensity: 1.0,
-      envMapIntensity: 2.2,
+      envMapIntensity: 2.6,
     });
     const metalDark = new THREE.MeshStandardMaterial({
       color: 0x12181c,
@@ -70,9 +72,9 @@ export class ViewModel {
       color: 0x77848c,
       metalness: 0.92,
       roughness: 0.24,
-      emissive: 0x0d1216,
-      emissiveIntensity: 0.8,
-      envMapIntensity: 1.5,
+      emissive: 0x18222a,
+      emissiveIntensity: 0.95,
+      envMapIntensity: 2.0,
     });
     const rubber = new THREE.MeshStandardMaterial({
       color: 0x121518,
@@ -82,12 +84,12 @@ export class ViewModel {
       emissiveIntensity: 0.7,
     });
     const glove = new THREE.MeshStandardMaterial({
-      color: 0x54402f,
+      color: 0x5c4633,
       roughness: 0.56,
       metalness: 0.02,
-      emissive: 0x2a1d13,
+      emissive: 0x332316,
       emissiveIntensity: 1.0,
-      envMapIntensity: 1.8,
+      envMapIntensity: 2.1,
     });
     const gloveDark = new THREE.MeshStandardMaterial({
       color: 0x2c2118,
@@ -353,16 +355,16 @@ export class ViewModel {
     // Shift the hand outward on wide screens so it stays in the lower-right
     // corner instead of drifting toward the centre of the view.
     const aspectK = THREE.MathUtils.clamp(this.camera.aspect / 0.9, 0.85, 1.55);
-    const baseX = 0.225 * aspectK;
+    const baseX = 0.215 * aspectK;
     this.root.position.set(
       baseX + idleX + bobX - this.lagYaw * 0.42,
-      -0.175 + idleY + bobY + sprintLower + this.lagPitch * 0.26,
-      -0.52 + (pose.sprint ? 0.022 : 0) + Math.abs(this.lagYaw) * 0.05,
+      -0.152 + idleY + bobY + sprintLower + this.lagPitch * 0.26,
+      -0.5 + (pose.sprint ? 0.022 : 0) + Math.abs(this.lagYaw) * 0.05,
     );
     this.root.rotation.set(
-      0.05 + this.lagPitch * 0.65 - Math.abs(Math.sin(pose.bobPhase)) * 0.012 * pose.bobAmp,
-      0.105 - this.lagYaw * 1.15 + Math.sin(pose.bobPhase) * 0.018 * pose.bobAmp,
-      -0.2 - this.lagYaw * 0.75 + breatheRoll + Math.sin(pose.bobPhase) * 0.014 * pose.bobAmp,
+      0.09 + this.lagPitch * 0.65 - Math.abs(Math.sin(pose.bobPhase)) * 0.012 * pose.bobAmp,
+      0.3 - this.lagYaw * 1.15 + Math.sin(pose.bobPhase) * 0.018 * pose.bobAmp,
+      -0.32 - this.lagYaw * 0.75 + breatheRoll + Math.sin(pose.bobPhase) * 0.014 * pose.bobAmp,
     );
 
     // Lens and switch light up when the torch is on.

@@ -15,6 +15,7 @@ import {
   weatherSceneMaterials,
 } from './materials';
 import {
+  makeFallenLeafGeometry,
   makeFernGeometry,
   makeGrassClumpGeometry,
   makeFlowerBloomGeometry,
@@ -207,6 +208,8 @@ export interface GraphicsDebugInfo {
     wetStones: number;
     pondGrass: number;
     pebbles: number;
+    leafLitter: number;
+    campFringe: number;
   };
   pbrMaterials: { weatheredMaterials: number; textureSets: number; physicalMaterials: number; textureBuildMs: number };
   weathering: string;
@@ -280,6 +283,8 @@ export class GraphicsFx {
     wetStones: 0,
     pondGrass: 0,
     pebbles: 0,
+    leafLitter: 0,
+    campFringe: 0,
   };
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, world: World) {
@@ -944,6 +949,15 @@ export class GraphicsFx {
         y = this.world.terrainHeight(x, z);
         if (y < this.pond.waterY - 0.04 || y > this.pond.waterY + 1.0) continue;
         if (!this.world.isEnvSpotFree(x, z, 0.14, true)) continue;
+      } else if (fi < 400) {
+        // Lush fern fringe around the camp clearing.
+        const a = rng() * Math.PI * 2;
+        const r = 13.2 + rng() * 6.6;
+        x = Math.cos(a) * r;
+        z = Math.sin(a) * r;
+        if (!this.world.isEnvSpotFree(x, z, 0.22, true)) continue;
+        if (this.world.distanceToPaths(x, z) < 1.5) continue;
+        y = this.world.terrainHeight(x, z);
       } else {
         const a = rng() * Math.PI * 2;
         const r = 13 + Math.sqrt(rng()) * 74;
@@ -1032,6 +1046,14 @@ export class GraphicsFx {
         y = this.world.terrainHeight(x, z);
         if (y < this.pond.waterY - 0.02 || y > this.pond.waterY + 1.15) continue;
         if (!this.world.isEnvSpotFree(x, z, 0.06, true)) continue;
+      } else if (fli < 156) {
+        // Moonpetals along the camp clearing edge.
+        const a = rng() * Math.PI * 2;
+        const r = 13.0 + rng() * 6.2;
+        x = Math.cos(a) * r;
+        z = Math.sin(a) * r;
+        if (!this.world.isEnvSpotFree(x, z, 0.14, true)) continue;
+        y = this.world.terrainHeight(x, z);
       } else {
         const a = rng() * Math.PI * 2;
         const r = 13 + Math.sqrt(rng()) * 58;
@@ -1089,6 +1111,15 @@ export class GraphicsFx {
         y = this.world.terrainHeight(x, z);
         if (y < this.pond.waterY - 0.02 || y > this.pond.waterY + 0.95) continue;
         if (!this.world.isEnvSpotFree(x, z, 0.08, true)) continue;
+      } else if (si < 90) {
+        // Glowing clusters tucked into the camp woodland fringe.
+        const a = rng() * Math.PI * 2;
+        const r = 13.2 + rng() * 6.4;
+        x = Math.cos(a) * r;
+        z = Math.sin(a) * r;
+        if (!this.world.isEnvSpotFree(x, z, 0.1, true)) continue;
+        if (this.world.distanceToPaths(x, z) < 1.2) continue;
+        y = this.world.terrainHeight(x, z);
       } else {
         const a = rng() * Math.PI * 2;
         const r = 13 + Math.sqrt(rng()) * 66;
@@ -1110,6 +1141,94 @@ export class GraphicsFx {
     }
     finish(shrooms, si);
     this.stats.mushrooms = si;
+
+    // --- Autumn leaf litter: curled fallen leaves over camp, trails, forest --
+    const litterGeo = makeFallenLeafGeometry();
+    const litterMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.88,
+      side: THREE.DoubleSide,
+      vertexColors: true,
+    });
+    weatherMaterial(litterMat, 'leaf');
+    const litterTarget = 950;
+    const litter = addMesh('leaf-litter', litterGeo, litterMat, litterTarget, false, true);
+    let lti = 0;
+    tries = 0;
+    const lrng = mulberry32(4507);
+    while (lti < litterTarget && tries < 11000) {
+      tries++;
+      let x = 0;
+      let z = 0;
+      if (lrng() < 0.5) {
+        const a = lrng() * Math.PI * 2;
+        const r = 3.5 + Math.sqrt(lrng()) * 17;
+        x = Math.cos(a) * r;
+        z = Math.sin(a) * r;
+        if (Math.hypot(x + 5.6, z - 3.2) < 2.0) continue;
+        if (Math.hypot(x, z + 2.4) < 1.1) continue;
+      } else {
+        const a = lrng() * Math.PI * 2;
+        const r = 20 + Math.sqrt(lrng()) * 48;
+        x = Math.cos(a) * r;
+        z = Math.sin(a) * r;
+      }
+      if (Math.hypot(x - POND.x, z - POND.z) < 9.2) continue;
+      const y = this.world.terrainHeight(x, z);
+      const s = 0.12 + lrng() * 0.15;
+      dummy.position.set(x, y + 0.022 + lrng() * 0.012, z);
+      dummy.rotation.set((lrng() - 0.5) * 0.34, lrng() * 6.28, (lrng() - 0.5) * 0.34);
+      dummy.scale.set(s * (0.7 + lrng() * 0.4), s, s);
+      dummy.updateMatrix();
+      litter.setMatrixAt(lti, dummy.matrix);
+      const pick = lrng();
+      if (pick < 0.42) this.tmpColor.setHSL(0.075 + lrng() * 0.05, 0.5 + lrng() * 0.22, 0.3 + lrng() * 0.14);
+      else if (pick < 0.72) this.tmpColor.setHSL(0.018 + lrng() * 0.035, 0.42 + lrng() * 0.2, 0.25 + lrng() * 0.1);
+      else this.tmpColor.setHSL(0.17 + lrng() * 0.07, 0.36 + lrng() * 0.18, 0.22 + lrng() * 0.1);
+      litter.setColorAt(lti, this.tmpColor);
+      lti++;
+    }
+    finish(litter, lti);
+    this.stats.leafLitter = lti;
+
+    // --- Mossy fringe rocks half-hidden around the camp clearing edge ------
+    const fringeGeo = makeShoreStoneGeometry(311);
+    const fringeMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.52,
+      metalness: 0.02,
+      clearcoat: 0.3,
+      clearcoatRoughness: 0.45,
+    });
+    weatherMaterial(fringeMat, 'rock');
+    fringeMat.color.setHex(0xffffff);
+    const fringeTarget = 12;
+    const fringe = addMesh('camp-fringe-rocks', fringeGeo, fringeMat, fringeTarget, true, true);
+    let cri = 0;
+    tries = 0;
+    const frng = mulberry32(913);
+    while (cri < fringeTarget && tries < 800) {
+      tries++;
+      const a = frng() * Math.PI * 2;
+      const r = 16.5 + frng() * 5.5;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      if (!this.world.isEnvSpotFree(x, z, 0.75, true)) continue;
+      if (this.world.distanceToPaths(x, z) < 2.2) continue;
+      const s = 0.42 + frng() * 0.66;
+      dummy.position.set(x, this.world.terrainHeight(x, z) + s * 0.16, z);
+      dummy.rotation.set((frng() - 0.5) * 0.4, frng() * 6.28, (frng() - 0.5) * 0.4);
+      dummy.scale.set(s * (0.95 + frng() * 0.4), s * (0.6 + frng() * 0.3), s * (0.9 + frng() * 0.4));
+      dummy.updateMatrix();
+      fringe.setMatrixAt(cri, dummy.matrix);
+      const v = 0.38 + frng() * 0.24;
+      this.tmpColor.setRGB(v * 0.92, v, v * 0.94);
+      fringe.setColorAt(cri, this.tmpColor);
+      this.world.addEnvObstacle(x, z, s * 0.6);
+      cri++;
+    }
+    finish(fringe, cri);
+    this.stats.campFringe = cri;
   }
 
   private buildVolumetricShafts(): void {
@@ -1495,6 +1614,8 @@ export class GraphicsFx {
         wetStones: this.stats.wetStones,
         pondGrass: this.stats.pondGrass,
         pebbles: this.stats.pebbles,
+        leafLitter: this.stats.leafLitter,
+        campFringe: this.stats.campFringe,
       },
       pbrMaterials: {
         weatheredMaterials: this.stats.weathered,

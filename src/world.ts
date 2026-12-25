@@ -168,70 +168,70 @@ export interface NightTheme {
 const NIGHT_THEMES: NightTheme[] = [
   {
     fog: 0x041016,
-    fogDensity: 0.028,
+    fogDensity: 0.021,
     skyTop: 0x02080f,
     skyHorizon: 0x0a2028,
     hemiSky: 0x6aa5c4,
     hemiGround: 0x15211a,
-    hemiIntensity: 0.4,
+    hemiIntensity: 0.45,
     sunColor: 0xa7ccef,
-    sunIntensity: 0.62,
+    sunIntensity: 0.78,
     ambient: 0.13,
     moonColor: 0xdfeeff,
     starOpacity: 0.72,
   },
   {
     fog: 0x070c18,
-    fogDensity: 0.03,
+    fogDensity: 0.0225,
     skyTop: 0x03040f,
     skyHorizon: 0x151a35,
     hemiSky: 0x7d86c7,
     hemiGround: 0x181b28,
-    hemiIntensity: 0.4,
+    hemiIntensity: 0.45,
     sunColor: 0xa8b8ef,
-    sunIntensity: 0.6,
+    sunIntensity: 0.74,
     ambient: 0.14,
     moonColor: 0xe2e6ff,
     starOpacity: 0.78,
   },
   {
     fog: 0x0f0912,
-    fogDensity: 0.031,
+    fogDensity: 0.0235,
     skyTop: 0x08030c,
     skyHorizon: 0x2a1629,
     hemiSky: 0xa47aa8,
     hemiGround: 0x201820,
-    hemiIntensity: 0.44,
+    hemiIntensity: 0.47,
     sunColor: 0xd4a9d8,
-    sunIntensity: 0.62,
+    sunIntensity: 0.78,
     ambient: 0.14,
     moonColor: 0xffe4e0,
     starOpacity: 0.74,
   },
   {
     fog: 0x060916,
-    fogDensity: 0.032,
+    fogDensity: 0.024,
     skyTop: 0x020411,
     skyHorizon: 0x161b42,
     hemiSky: 0x7a8bdc,
     hemiGround: 0x111626,
-    hemiIntensity: 0.4,
+    hemiIntensity: 0.45,
     sunColor: 0x9fb6ff,
-    sunIntensity: 0.6,
+    sunIntensity: 0.74,
     ambient: 0.14,
     moonColor: 0xdfe8ff,
     starOpacity: 0.8,
   },
   {
     fog: 0x0e0b13,
-    fogDensity: 0.033,
+    fogDensity: 0.025,
     skyTop: 0x07040a,
     skyHorizon: 0x292033,
     hemiSky: 0xb594b9,
     hemiGround: 0x1e171c,
-    hemiIntensity: 0.4,
+    hemiIntensity: 0.45,
     sunColor: 0xdbb4c9,
-    sunIntensity: 0.6,
+    sunIntensity: 0.74,
     ambient: 0.14,
     moonColor: 0xffe9dc,
     starOpacity: 0.76,
@@ -632,7 +632,7 @@ export class World {
     ];
   }
 
-  private distanceToPaths(x: number, z: number): number {
+  distanceToPaths(x: number, z: number): number {
     let best = Infinity;
     for (const poly of this.pathPolylines()) {
       for (let i = 0; i < poly.length - 1; i++) {
@@ -661,12 +661,12 @@ export class World {
     const ctx = c.getContext('2d')!;
     const px = (v: number) => (v / span + 0.5) * size;
 
-    ctx.fillStyle = '#16251d';
+    ctx.fillStyle = '#1b2a20';
     ctx.fillRect(0, 0, size, size);
 
     const rng = mulberry32(90210);
-    // Large soft moss patches
-    const palette = ['#112019', '#1b2e23', '#1e3528', '#243a2c', '#19271d', '#283223', '#1a2a25'];
+    // Large soft moss and damp-earth patches
+    const palette = ['#112019', '#1b2e23', '#1e3528', '#243a2c', '#19271d', '#283223', '#1a2a25', '#332a1e', '#2b261c'];
     for (let i = 0; i < 360; i++) {
       const x = rng() * size;
       const y = rng() * size;
@@ -811,7 +811,7 @@ export class World {
     }
     // Fallen leaf litter: small tilted ochre, rust and olive leaves.
     const leafPalette = ['#8a6636', '#74502b', '#9a7a45', '#5d4a2d', '#7d6a3a', '#4f5230', '#6f4226', '#a38752'];
-    for (let i = 0; i < 3200; i++) {
+    for (let i = 0; i < 4800; i++) {
       const x = hrng() * 2048;
       const y = hrng() * 2048;
       const w = 1.4 + hrng() * 4.2;
@@ -836,7 +836,7 @@ export class World {
       hctx.restore();
     }
     // Scattered pebbles and grit.
-    for (let i = 0; i < 1500; i++) {
+    for (let i = 0; i < 2000; i++) {
       const x = hrng() * 2048;
       const y = hrng() * 2048;
       const r = 0.8 + Math.pow(hrng(), 1.8) * 4.5;
@@ -1188,7 +1188,7 @@ export class World {
     (this.moonHalo.material as THREE.SpriteMaterial).color.setHex(theme.moonColor);
     const accent = this.skyMat.uniforms.uAccent.value as THREE.Color;
     accent.setHex(theme.moonColor).lerp(new THREE.Color(theme.skyHorizon), 0.3);
-    const mistTint = new THREE.Color(theme.skyHorizon).lerp(new THREE.Color(0x9fb6b6), 0.4);
+    const mistTint = new THREE.Color(theme.skyHorizon).lerp(new THREE.Color(0x54707c), 0.4);
     for (const w of this.fogWisps) {
       (w.sprite.material as THREE.SpriteMaterial).color.copy(mistTint);
     }
@@ -1218,9 +1218,9 @@ export class World {
 
   private buildForest(): void {
     const rng = mulberry32(7731);
-    const target = 470;
+    const target = 520;
     let attempts = 0;
-    while (this.trees.length < target && attempts < 9000) {
+    while (this.trees.length < target && attempts < 12000) {
       attempts++;
       let r: number;
       if (rng() < 0.36) r = 92 + rng() * 24;
@@ -1270,12 +1270,14 @@ export class World {
 
     const foliageMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.96,
+      roughness: 0.9,
+      side: THREE.DoubleSide,
+      vertexColors: true,
     });
     weatherMaterial(foliageMat, 'leaf');
-    addWindSway(foliageMat, { amount: 0.05, heightMin: -0.5, heightMax: 0.5, frequency: 1.55 });
-    addSubsurface(foliageMat, { color: 0x3f9f82, strength: 0.42, power: 2.35 });
-    const coneGeo = makePineTierGeometry();
+    addWindSway(foliageMat, { amount: 0.055, heightMin: -0.5, heightMax: 0.5, frequency: 1.5 });
+    addSubsurface(foliageMat, { color: 0x55b892, strength: 0.58, power: 2.2 });
+    const coneGeo = makePineTierGeometry(17);
     for (let l = 0; l < 5; l++) {
       const mesh = new THREE.InstancedMesh(coneGeo, foliageMat, count);
       mesh.castShadow = true;
@@ -1292,9 +1294,9 @@ export class World {
       this.treeColor.setHSL(0.075 + cold * 0.04, 0.22 + crng() * 0.12, 0.115 + crng() * 0.055);
       this.trunkMesh.setColorAt(i, this.treeColor);
       for (let l = 0; l < 5; l++) {
-        const hue = 0.355 + crng() * 0.06;
-        const sat = 0.25 + crng() * 0.15;
-        const light = 0.068 + l * 0.016 + crng() * 0.032;
+        const hue = 0.335 + crng() * 0.075;
+        const sat = 0.28 + crng() * 0.18;
+        const light = 0.08 + l * 0.018 + crng() * 0.05;
         this.treeColor.setHSL(hue, sat, light);
         this.foliageMeshes[l].setColorAt(i, this.treeColor);
       }
@@ -1348,28 +1350,28 @@ export class World {
     weatherMaterial(grassMat, 'leaf');
     addWindSway(grassMat, { amount: 0.12, heightMin: 0.02, heightMax: 0.6, frequency: 2.0 });
     addSubsurface(grassMat, { color: 0x4aa878, strength: 0.3, power: 2.2 });
-    const grassCount = 3600;
+    const grassCount = 4600;
     const grass = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
     grass.receiveShadow = true;
     let gi = 0;
     tries = 0;
     const grng = mulberry32(818);
-    while (gi < grassCount && tries < 18000) {
+    while (gi < grassCount && tries < 24000) {
       tries++;
-      const r = grng() < 0.74 ? 4 + Math.sqrt(grng()) * 52 : 52 + Math.sqrt(grng()) * 42;
+      const r = grng() < 0.76 ? 3 + Math.sqrt(grng()) * 54 : 54 + Math.sqrt(grng()) * 40;
       const a = grng() * Math.PI * 2;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
-      if (this.insideClearing(x, z, -4.5) && grng() < 0.78) continue;
-      if (this.distanceToPaths(x, z) < 1.7 && grng() < 0.85) continue;
+      if (this.insideClearing(x, z, -4.5) && grng() < 0.52) continue;
+      if (this.distanceToPaths(x, z) < 1.5 && grng() < 0.82) continue;
       const y = this.terrainHeight(x, z);
-      const s = 0.56 + grng() * 0.56;
+      const s = 0.58 + grng() * 0.6;
       this.dummy.position.set(x, y - 0.01, z);
       this.dummy.rotation.set(0, grng() * 6.28, 0);
       this.dummy.scale.set(s * (0.95 + grng() * 0.3), s * (0.8 + grng() * 0.5), s * (0.95 + grng() * 0.3));
       this.dummy.updateMatrix();
       grass.setMatrixAt(gi, this.dummy.matrix);
-      this.treeColor.setHSL(0.29 + grng() * 0.085, 0.3 + grng() * 0.15, 0.1 + grng() * 0.065);
+      this.treeColor.setHSL(0.285 + grng() * 0.09, 0.32 + grng() * 0.17, 0.11 + grng() * 0.075);
       grass.setColorAt(gi, this.treeColor);
       gi++;
     }
@@ -1421,11 +1423,11 @@ export class World {
     this.trunkMesh.setMatrixAt(i, this.dummy.matrix);
 
     const layerData = [
-      { cy: 0.46, h: 0.36, r: 2.36 },
-      { cy: 0.58, h: 0.33, r: 2.02 },
-      { cy: 0.7, h: 0.3, r: 1.65 },
-      { cy: 0.81, h: 0.27, r: 1.28 },
-      { cy: 0.91, h: 0.23, r: 0.9 },
+      { cy: 0.43, h: 0.35, r: 2.38 },
+      { cy: 0.57, h: 0.33, r: 2.08 },
+      { cy: 0.7, h: 0.31, r: 1.7 },
+      { cy: 0.815, h: 0.28, r: 1.3 },
+      { cy: 0.915, h: 0.26, r: 0.9 },
     ];
     for (let l = 0; l < 5; l++) {
       const f = layerData[l];
@@ -2642,7 +2644,7 @@ export class World {
     for (let i = 0; i < 5; i++) {
       const y = 1.42 + i * 0.15;
       const rr = 0.3 + Math.sin((i / 4) * Math.PI) * 0.11;
-      const rib = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.023, 6, 22), this.hollowRibMat);
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.03, 6, 22), this.hollowRibMat);
       rib.position.set(0, y, 0.09);
       rib.rotation.x = Math.PI / 2 + (i - 2) * 0.06;
       rib.scale.z = 0.86;
@@ -2655,7 +2657,7 @@ export class World {
     }
     const coreMat = new THREE.MeshBasicMaterial({ color: 0x9df4ff, toneMapped: false });
     parts.coreMat = coreMat;
-    const core = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), coreMat);
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.135, 14, 10), coreMat);
     core.position.set(0, 1.8, 0.2);
     core.scale.set(0.9, 1.3, 0.75);
     g.add(core);
@@ -2663,7 +2665,7 @@ export class World {
     coreGlow.position.set(0, 1.8, 0.27);
     g.add(coreGlow);
     // Weak cyan spill from the open chest onto ribs, claws and the ground.
-    const coreLight = new THREE.PointLight(0x52e2f2, 2.2, 5.5, 2);
+    const coreLight = new THREE.PointLight(0x52e2f2, 1.6, 4.8, 2);
     coreLight.position.set(0, 1.8, 0.34);
     g.add(coreLight);
     parts.coreLight = coreLight;
@@ -2739,16 +2741,16 @@ export class World {
     }
     // Crown of branching antlers, two levels of tines each side
     const antlers: Array<[number, number, number, number, number, number, number]> = [
-      [0.08, 0.2, 0, 0.4, 0.88, -0.02, 0.034],
-      [0.4, 0.88, -0.02, 0.68, 1.16, 0.06, 0.022],
-      [0.22, 0.48, -0.01, 0.58, 0.62, 0.16, 0.022],
-      [0.52, 1.02, 0.0, 0.44, 1.36, -0.08, 0.018],
-      [0.34, 0.72, -0.01, 0.2, 1.08, 0.12, 0.016],
-      [0.56, 0.58, 0.1, 0.74, 0.8, 0.22, 0.014],
+      [0.08, 0.2, 0, 0.4, 0.88, -0.02, 0.046],
+      [0.4, 0.88, -0.02, 0.68, 1.16, 0.06, 0.03],
+      [0.22, 0.48, -0.01, 0.58, 0.62, 0.16, 0.03],
+      [0.52, 1.02, 0.0, 0.44, 1.36, -0.08, 0.025],
+      [0.34, 0.72, -0.01, 0.2, 1.08, 0.12, 0.023],
+      [0.56, 0.58, 0.1, 0.74, 0.8, 0.22, 0.02],
     ];
     for (const side of [-1, 1]) {
       for (const [ax, ay, az, bx, by, bz, rad] of antlers) {
-        limb(head, [ax * side, ay, az], [bx * side, by, bz], rad, rad * 0.45, this.hollowRibMat, 5);
+        limb(head, [ax * side, ay, az], [bx * side, by, bz], rad, rad * 0.5, this.hollowRibMat, 6);
       }
     }
 
@@ -3027,7 +3029,7 @@ export class World {
         parts.coreMat.color.setRGB(0.4 * k, 0.88 * k, 1.0 * k);
       }
       if (parts.coreLight) {
-        parts.coreLight.intensity = (h.stun > 0 ? 0.8 : 2.2) * pulse * Math.min(2.2, burn);
+        parts.coreLight.intensity = (h.stun > 0 ? 0.6 : 1.6) * pulse * Math.min(2.2, burn);
       }
       for (const em of parts.eyeMats) {
         em.opacity = clamp((0.52 + 0.4 * pulse) * (h.stun > 0 ? 0.72 : 1), 0.15, 1);
@@ -3342,30 +3344,32 @@ export class World {
         toneMapped: false,
       });
       const sprite = new THREE.Sprite(mat);
-      const h = w * (0.2 + rng() * 0.11);
+      const h = w * (0.15 + rng() * 0.07);
       sprite.scale.set(w, h, 1);
       sprite.position.set(x, baseY, z);
       sprite.renderOrder = 1;
       this.scene.add(sprite);
       this.fogWisps.push({ sprite, x, z, baseY, phase, speed, baseOpacity });
     };
-    for (let i = 0; i < 30; i++) {
+    // Keep fog in the treeline, not on the camp floor where overlap reads as
+    // pale sheets. Banks float just above the grass and pond as thin haze.
+    for (let i = 0; i < 28; i++) {
       const a = rng() * Math.PI * 2;
-      const r = 6 + Math.pow(rng(), 0.7) * 74;
+      const r = 17 + Math.pow(rng(), 0.7) * 63;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
-      const w = 10 + rng() * 18;
-      const y = this.terrainHeight(x, z) + 0.5 + rng() * 1.5;
-      addMist(x, z, w, y, 0.07 + rng() * 0.1, 0.03 + rng() * 0.07, rng() * 6.28);
+      const w = 12 + rng() * 20;
+      const y = this.terrainHeight(x, z) + 1.0 + rng() * 1.7;
+      addMist(x, z, w, y, 0.035 + rng() * 0.045, 0.03 + rng() * 0.07, rng() * 6.28);
     }
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * Math.PI * 2 + 0.4;
-      const r = 7.5 + rng() * 5.5;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.4;
+      const r = 8.5 + rng() * 4.5;
       const x = POND.x + Math.cos(a) * r;
       const z = POND.z + Math.sin(a) * r;
       const w = 13 + rng() * 12;
-      const y = Math.max(this.terrainHeight(x, z), this.pondFloorY) + 0.75 + rng() * 0.7;
-      addMist(x, z, w, y, 0.1 + rng() * 0.08, 0.025 + rng() * 0.04, rng() * 6.28);
+      const y = Math.max(this.terrainHeight(x, z), this.pondFloorY) + 1.0 + rng() * 0.8;
+      addMist(x, z, w, y, 0.05 + rng() * 0.045, 0.025 + rng() * 0.04, rng() * 6.28);
     }
   }
 

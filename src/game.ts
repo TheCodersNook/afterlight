@@ -245,7 +245,7 @@ export class Game {
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -282,7 +282,7 @@ export class Game {
     this.ssao.output = SSAOPass.OUTPUT.Default;
     this.composer.addPass(this.ssao);
 
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.42, 0.5, 0.76);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.36, 0.5, 0.82);
     this.composer.addPass(this.bloom);
 
     this.bokeh = new BokehPass(this.scene, this.camera, {
@@ -1397,10 +1397,10 @@ export class Game {
         : night === 2
           ? [0.0, 0.032, 0.04]
           : night >= 3
-            ? [0.055, 0.024, 0.008]
-            : [0.04, 0.025, 0.0],
-      contrast: title ? 1.075 : inRelay ? 1.085 : 1.062,
-      saturation: title ? 1.06 : inRelay ? 0.98 : night >= 3 ? 1.07 : 1.045,
+            ? [0.06, 0.026, 0.008]
+            : [0.06, 0.032, 0.0],
+      contrast: title ? 1.12 : inRelay ? 1.1 : 1.12,
+      saturation: title ? 1.1 : inRelay ? 1.0 : night >= 3 ? 1.13 : 1.12,
       vignette: title ? 0.36 : inRelay ? 0.42 : 0.3,
       grain: title ? 0.03 : 0.025,
       aberration: title ? 0.0017 : inRelay ? 0.0022 : 0.0014,

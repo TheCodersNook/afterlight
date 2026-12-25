@@ -126,41 +126,215 @@ export function makeFernGeometry(seed = 7, fronds = 8): THREE.BufferGeometry {
 }
 
 /* ------------------------------------------------------------------ */
-/* PINE BOUGH TIER: fluted, drooping skirt for the main forest          */
+/* PINE BOUGH WHORL: open, feathery conifer tier (not a solid cone)     */
 /* ------------------------------------------------------------------ */
 
-export function makePineTierGeometry(): THREE.BufferGeometry {
-  // Indexed geometry so smooth vertex normals give soft, ruffled boughs.
-  const geo = new THREE.ConeGeometry(1, 1, 24, 5, true);
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i);
-    let y = pos.getY(i);
-    let z = pos.getZ(i);
-    const r = Math.hypot(x, z);
-    const weight = 1 - (y + 0.5); // 0 at apex, 1 at skirt
-    if (r > 0.0001) {
-      const theta = Math.atan2(z, x);
-      // Seven drooping bough tips per tier give a scalloped pine silhouette.
-      const bough = Math.sin(theta * 7 + 0.6) * 0.5 + 0.5;
-      const sub = Math.sin(theta * 13 - 0.4) * 0.5 + 0.5;
-      const radial = 1 + weight * (0.66 * (bough - 0.5) + 0.22 * (sub - 0.5) + 0.1 * Math.sin(theta * 3 + 1.9));
-      x *= radial;
-      z *= radial;
-      y -= weight * weight * (0.07 + 0.3 * bough) + weight * 0.055 * Math.sin(theta * 13 + 1.7);
-      // Slight spiral twist breaks the perfectly radial silhouette.
-      const twist = weight * 0.17;
-      const nx = x * Math.cos(twist) - z * Math.sin(twist);
-      const nz = x * Math.sin(twist) + z * Math.cos(twist);
-      x = nx;
-      z = nz;
+/**
+ * One whorl of a pine crown: 7 real woody boughs that arch outward and droop,
+ * each carrying 8 V-folded needle fronds plus a tip spray, and an upward
+ * leader tuft. Built in a unit cylinder (radius 1, y -0.5..0.5) so the same
+ * geometry can be stacked in five scaled tiers by InstancedMesh.
+ *
+ * Vertex colours darken the inner branches and brighten frond tips; UVs map
+ * onto the leaf PBR texture.
+ */
+export function makePineTierGeometry(seed = 17): THREE.BufferGeometry {
+  const rng = mulberry32(seed);
+  const UP = new THREE.Vector3(0, 1, 0);
+  const parts: THREE.BufferGeometry[] = [];
+
+  const paint = (geo: THREE.BufferGeometry, r: number, g: number, b: number): void => {
+    const n = geo.attributes.position.count;
+    const colors = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      colors[i * 3] = r;
+      colors[i * 3 + 1] = g;
+      colors[i * 3 + 2] = b;
     }
-    pos.setXYZ(i, x, y, z);
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  };
+
+  const addTube = (a: THREE.Vector3, b: THREE.Vector3, r1: number, r2: number): void => {
+    const dir = b.clone().sub(a);
+    const len = dir.length();
+    const g = new THREE.CylinderGeometry(r2, r1, len, 5, 1, true).toNonIndexed();
+    g.translate(0, len / 2, 0);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, dir.normalize()));
+    g.translate(a.x, a.y, a.z);
+    // Woody boughs are darker than the needles; vertex colour also carries a
+    // slight pale tip so the branch reads under moonlight.
+    const n = g.attributes.position.count;
+    const colors = new Float32Array(n * 3);
+    const p = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < n; i++) {
+      const t = THREE.MathUtils.clamp(p.getY(i) - a.y + 0.5, 0, 1);
+      colors[i * 3] = 0.38 + t * 0.1;
+      colors[i * 3 + 1] = 0.42 + t * 0.12;
+      colors[i * 3 + 2] = 0.34 + t * 0.08;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    parts.push(g);
+  };
+
+  // A folded, drooping needle frond: base -> shoulders -> tip, with a raised
+  // centre ridge so it catches light like a real spray of needles.
+  const addFrond = (origin: THREE.Vector3, dir: THREE.Vector3, L: number, tint = 1): void => {
+    const W = L * (0.32 + rng() * 0.08);
+    const curl = 0.16 + rng() * 0.12;
+    const v = [
+      [0, 0, 0],
+      [-W, -0.03 * L, 0.36 * L],
+      [W, -0.03 * L, 0.36 * L],
+      [0, 0.05 * L, 0.4 * L],
+      [0, -curl * L, L],
+    ];
+    const tri = [
+      [0, 1, 3],
+      [0, 3, 2],
+      [1, 4, 3],
+      [3, 4, 2],
+    ];
+    const uvSrc = [
+      [0.5, 0.02],
+      [0.04, 0.38],
+      [0.96, 0.38],
+      [0.5, 0.46],
+      [0.5, 0.98],
+    ];
+    const colSrc = [
+      [0.5, 0.56, 0.44],
+      [0.72, 0.8, 0.6],
+      [0.72, 0.8, 0.6],
+      [0.9, 0.96, 0.76],
+      [1.18, 1.22, 0.96],
+    ];
+    const pos: number[] = [];
+    const uvs: number[] = [];
+    const cols: number[] = [];
+    for (const [a, b, c] of tri) {
+      for (const k of [a, b, c]) {
+        pos.push(v[k][0], v[k][1], v[k][2]);
+        uvs.push(uvSrc[k][0], uvSrc[k][1]);
+        cols.push(colSrc[k][0] * tint, colSrc[k][1] * tint, colSrc[k][2] * tint);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    g.computeVertexNormals();
+    // Orient +Z along the frond direction and keep +Y as upright as possible.
+    const zAxis = dir.clone().normalize();
+    const xAxis = new THREE.Vector3().crossVectors(UP, zAxis);
+    if (xAxis.lengthSq() < 1e-5) xAxis.set(1, 0, 0);
+    xAxis.normalize();
+    const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
+    const m = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+    m.setPosition(origin);
+    g.applyMatrix4(m);
+    parts.push(g);
+  };
+
+  const boughCount = 7;
+  for (let i = 0; i < boughCount; i++) {
+    const ang = (i / boughCount) * Math.PI * 2 + 0.24 + (rng() - 0.5) * 0.18;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const reach = 0.93 + rng() * 0.09;
+    const pts = [
+      new THREE.Vector3(ca * 0.05, 0.3 + (rng() - 0.5) * 0.05, sa * 0.05),
+      new THREE.Vector3(ca * 0.36, 0.25 - rng() * 0.07, sa * 0.36),
+      new THREE.Vector3(ca * 0.68, 0.05 - rng() * 0.1, sa * 0.68),
+      new THREE.Vector3(ca * reach, -0.3 - rng() * 0.13, sa * reach),
+    ];
+    const radii = [0.082, 0.062, 0.042, 0.016];
+    for (let s = 0; s < 3; s++) addTube(pts[s], pts[s + 1], radii[s], radii[s + 1]);
+
+    const tNodes = [0.2, 0.4, 0.6, 0.79];
+    for (let k = 0; k < tNodes.length; k++) {
+      const t = tNodes[k];
+      const seg = t < 0.375 ? 0 : t < 0.675 ? 1 : 2;
+      const lt = seg === 0 ? t / 0.375 : seg === 1 ? (t - 0.375) / 0.3 : (t - 0.675) / 0.325;
+      const at = pts[seg].clone().lerp(pts[seg + 1], lt);
+      const tang = pts[seg + 1].clone().sub(pts[seg]).normalize();
+      for (const side of [-1, 1]) {
+        const spread = side * (0.68 + rng() * 0.34);
+        const d = tang.clone().applyAxisAngle(UP, spread);
+        d.y -= 0.28 + rng() * 0.26;
+        d.normalize();
+        const L = (0.3 + rng() * 0.14) * (k === 3 ? 0.82 : 1);
+        addFrond(at, d, L, 0.92 + rng() * 0.16);
+      }
+    }
+    // Tip spray continues the bough line.
+    const tipDir = pts[3].clone().sub(pts[2]).normalize();
+    tipDir.y -= 0.14;
+    addFrond(pts[3], tipDir.normalize(), 0.3 + rng() * 0.08, 1.06);
   }
-  pos.needsUpdate = true;
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
+
+  // Leader tuft: five fronds around the apex.
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * Math.PI * 2 + 0.5;
+    const d = new THREE.Vector3(Math.cos(a) * 0.58, 0.86 + rng() * 0.16, Math.sin(a) * 0.58).normalize();
+    addFrond(new THREE.Vector3(Math.cos(a) * 0.03, 0.35, Math.sin(a) * 0.03), d, 0.3 + rng() * 0.1, 1.04);
+  }
+
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  if (!merged) throw new Error('Pine whorl merge failed');
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/* ------------------------------------------------------------------ */
+/* FALLEN LEAF: small curled V-fold leaf card for the forest floor      */
+/* ------------------------------------------------------------------ */
+
+export function makeFallenLeafGeometry(): THREE.BufferGeometry {
+  const v = [
+    [0, 0.03, 0],
+    [-0.27, 0.06, 0.36],
+    [0.27, 0.06, 0.36],
+    [0, 0.1, 0.42],
+    [0, 0.015, 1.0],
+  ];
+  const tri = [
+    [0, 1, 3],
+    [0, 3, 2],
+    [1, 4, 3],
+    [3, 4, 2],
+  ];
+  const uvSrc = [
+    [0.5, 0.02],
+    [0.04, 0.38],
+    [0.96, 0.38],
+    [0.5, 0.46],
+    [0.5, 0.9],
+  ];
+  const colSrc = [
+    [0.85, 0.82, 0.7],
+    [0.72, 0.7, 0.62],
+    [0.72, 0.7, 0.62],
+    [1.0, 0.98, 0.86],
+    [0.92, 0.88, 0.76],
+  ];
+  const pos: number[] = [];
+  const uvs: number[] = [];
+  const cols: number[] = [];
+  for (const [a, b, c] of tri) {
+    for (const k of [a, b, c]) {
+      pos.push(v[k][0], v[k][1], v[k][2]);
+      uvs.push(uvSrc[k][0], uvSrc[k][1]);
+      cols.push(colSrc[k][0], colSrc[k][1], colSrc[k][2]);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  g.computeVertexNormals();
+  g.computeBoundingSphere();
+  return g;
 }
 
 /* ------------------------------------------------------------------ */
