@@ -144,12 +144,12 @@ export function makePineTierGeometry(): THREE.BufferGeometry {
       // Seven drooping bough tips per tier give a scalloped pine silhouette.
       const bough = Math.sin(theta * 7 + 0.6) * 0.5 + 0.5;
       const sub = Math.sin(theta * 13 - 0.4) * 0.5 + 0.5;
-      const radial = 1 + weight * (0.52 * (bough - 0.5) + 0.16 * (sub - 0.5) + 0.08 * Math.sin(theta * 3 + 1.9));
+      const radial = 1 + weight * (0.66 * (bough - 0.5) + 0.22 * (sub - 0.5) + 0.1 * Math.sin(theta * 3 + 1.9));
       x *= radial;
       z *= radial;
-      y -= weight * weight * (0.07 + 0.2 * bough) + weight * 0.04 * Math.sin(theta * 13 + 1.7);
+      y -= weight * weight * (0.07 + 0.3 * bough) + weight * 0.055 * Math.sin(theta * 13 + 1.7);
       // Slight spiral twist breaks the perfectly radial silhouette.
-      const twist = weight * 0.12;
+      const twist = weight * 0.17;
       const nx = x * Math.cos(twist) - z * Math.sin(twist);
       const nz = x * Math.sin(twist) + z * Math.cos(twist);
       x = nx;

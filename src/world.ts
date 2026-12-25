@@ -118,6 +118,16 @@ interface TreeData {
   phase: number;
 }
 
+interface HollowParts {
+  armL?: THREE.Group;
+  armR?: THREE.Group;
+  head?: THREE.Group;
+  hems: THREE.Object3D[];
+  coreMat?: THREE.MeshBasicMaterial;
+  coreLight?: THREE.PointLight;
+  eyeMats: THREE.SpriteMaterial[];
+}
+
 interface Hollow {
   group: THREE.Group;
   phase: number;
@@ -126,6 +136,8 @@ interface Hollow {
   cooldown: number;
   orbitDir: number;
   speed: number;
+  walk: number;
+  parts: HollowParts;
 }
 
 interface Feature {
@@ -244,6 +256,133 @@ function makeThemeSprite(color: number, opacity: number, scale: number): THREE.S
   return s;
 }
 
+/** Equirectangular painted moon: cool grey regolith, dark maria, soft craters. */
+function makeMoonTexture(): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#c9d2da';
+  ctx.fillRect(0, 0, w, h);
+  const rng = mulberry32(7741);
+  // Broad dark maria blotches
+  for (let i = 0; i < 26; i++) {
+    const x = rng() * w;
+    const y = h * (0.18 + rng() * 0.64);
+    const rx = 22 + rng() * 58;
+    const ry = rx * (0.45 + rng() * 0.45);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, rx);
+    const dark = rng() > 0.35;
+    g.addColorStop(0, dark ? 'rgba(104,120,138,0.55)' : 'rgba(226,234,240,0.38)');
+    g.addColorStop(0.6, dark ? 'rgba(116,132,148,0.3)' : 'rgba(218,226,234,0.16)');
+    g.addColorStop(1, 'rgba(120,130,140,0)');
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, ry / rx);
+    ctx.translate(-x, -y);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  // Fine speckle and ray craters
+  for (let i = 0; i < 420; i++) {
+    const x = rng() * w;
+    const y = h * (0.08 + rng() * 0.84);
+    const r = 1 + rng() * 4.5;
+    ctx.fillStyle = rng() > 0.5 ? `rgba(88,104,122,${0.12 + rng() * 0.2})` : `rgba(236,242,248,${0.1 + rng() * 0.22})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * (0.55 + rng() * 0.35), rng() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 18; i++) {
+    const x = 40 + rng() * (w - 80);
+    const y = h * (0.22 + rng() * 0.56);
+    const r = 4 + rng() * 9;
+    ctx.strokeStyle = 'rgba(232,240,246,0.3)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(96,110,126,0.28)';
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  return tex;
+}
+
+/** Soft, tattered mist bank texture with transparent edges. */
+let cachedMist: THREE.CanvasTexture | null = null;
+function makeMistTexture(): THREE.CanvasTexture {
+  if (cachedMist) return cachedMist;
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const rng = mulberry32(3107);
+  for (let i = 0; i < 34; i++) {
+    const x = size * (0.16 + rng() * 0.68);
+    const y = size * (0.3 + rng() * 0.4);
+    const rx = size * (0.1 + rng() * 0.24);
+    const ry = rx * (0.28 + rng() * 0.28);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, ry / rx);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    g.addColorStop(0, `rgba(255,255,255,${0.11 + rng() * 0.12})`);
+    g.addColorStop(0.55, `rgba(245,250,255,${0.05 + rng() * 0.06})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  cachedMist = tex;
+  return tex;
+}
+
+/** Thin glowing streak for occasional shooting stars. */
+function makeMeteorTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 32;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 0, 256, 0);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.55, 'rgba(190,220,255,0.22)');
+  g.addColorStop(0.9, 'rgba(240,248,255,0.95)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.strokeStyle = g;
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(4, 16);
+  ctx.lineTo(252, 16);
+  ctx.stroke();
+  const halo = ctx.createRadialGradient(232, 16, 0, 232, 16, 16);
+  halo.addColorStop(0, 'rgba(255,255,255,0.95)');
+  halo.addColorStop(0.35, 'rgba(200,225,255,0.45)');
+  halo.addColorStop(1, 'rgba(200,225,255,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(214, 0, 40, 32);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export class World {
   scene: THREE.Scene;
 
@@ -252,8 +391,18 @@ export class World {
   private skyMat!: THREE.ShaderMaterial;
   private stars!: THREE.Points;
   private starsMat!: THREE.PointsMaterial;
+  private brightStars!: THREE.Points;
   private moon!: THREE.Mesh;
   private moonHalo!: THREE.Sprite;
+  private moonHaloWide!: THREE.Sprite;
+  private meteor!: THREE.Sprite;
+  private meteorMat!: THREE.SpriteMaterial;
+  private meteorNext = 5;
+  private meteorAge = -1;
+  private meteorDur = 0.95;
+  private meteorFrom = new THREE.Vector3();
+  private meteorTo = new THREE.Vector3();
+  private meteorRng = mulberry32(6127);
   private hemi!: THREE.HemisphereLight;
   private sun!: THREE.DirectionalLight;
   private ambient!: THREE.AmbientLight;
@@ -299,12 +448,42 @@ export class World {
 
   // Hollows
   private hollows: Hollow[] = [];
-  private hollowMat = new THREE.MeshStandardMaterial({ color: 0x05090c, roughness: 1, metalness: 0 });
+  private hollowMat = new THREE.MeshStandardMaterial({ color: 0x020506, roughness: 1, metalness: 0 });
+  private hollowBarkMat = new THREE.MeshStandardMaterial({
+    color: 0x030708,
+    roughness: 0.96,
+    metalness: 0.02,
+    flatShading: true,
+  });
+  private hollowRibMat = new THREE.MeshStandardMaterial({
+    color: 0x0a1214,
+    roughness: 0.84,
+    metalness: 0.06,
+    flatShading: true,
+  });
   private hollowEyeMat = new THREE.MeshBasicMaterial({ color: 0xffbd72, toneMapped: false });
 
   // Motes, wisps and fog
   private motes: Array<{ points: THREE.Points; base: Float32Array; phase: Float32Array; speed: Float32Array; amp: Float32Array }> = [];
-  private fogWisps: Array<{ sprite: THREE.Sprite; x: number; z: number; phase: number; speed: number }> = [];
+  private fogWisps: Array<{ sprite: THREE.Sprite; x: number; z: number; baseY: number; phase: number; speed: number; baseOpacity: number }> = [];
+
+  // Fire sparks and smoke
+  private emberPoints: THREE.Points | null = null;
+  private emberPos!: Float32Array;
+  private emberCol!: Float32Array;
+  private emberVel!: Float32Array;
+  private emberLife!: Float32Array;
+  private emberMax!: Float32Array;
+  private smokePoints: THREE.Points | null = null;
+  private smokePos!: Float32Array;
+  private smokeVel!: Float32Array;
+  private smokeLife!: Float32Array;
+  private smokeMax!: Float32Array;
+  private smokeSize!: Float32Array;
+  private smokeMat: THREE.ShaderMaterial | null = null;
+  private fireFxRng = mulberry32(8842);
+  private readonly emberCount = 150;
+  private readonly smokeCount = 64;
 
   // Flashlight
   private flashlightRig: THREE.Group | null = null;
@@ -333,6 +512,7 @@ export class World {
     this.buildCores();
     this.buildResources();
     this.buildMotes();
+    this.buildFireFx();
     this.addStartDecor();
 
     // Pulse wave ring
@@ -746,6 +926,9 @@ export class World {
       uniforms: {
         topColor: { value: new THREE.Color(0x02080f) },
         horizonColor: { value: new THREE.Color(0x0e2a31) },
+        uAccent: { value: new THREE.Color(0x9fc6ff) },
+        uMoonDir: { value: new THREE.Vector3(40, 65, -126).normalize() },
+        uTime: { value: 0 },
       },
       vertexShader: `
         varying vec3 vWorld;
@@ -758,14 +941,70 @@ export class World {
       fragmentShader: `
         uniform vec3 topColor;
         uniform vec3 horizonColor;
+        uniform vec3 uAccent;
+        uniform vec3 uMoonDir;
+        uniform float uTime;
         varying vec3 vWorld;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+        float vnoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+        float fbm(vec2 p) {
+          float s = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 4; i++) {
+            s += a * vnoise(p);
+            p = p * 2.03 + vec2(17.1, 9.2);
+            a *= 0.5;
+          }
+          return s;
+        }
+
         void main() {
-          float h = normalize(vWorld).y;
+          vec3 dir = normalize(vWorld);
+          float h = dir.y;
           float t = smoothstep(-0.07, 0.62, h);
           vec3 col = mix(horizonColor, topColor, t);
           // soft band near the horizon
           float glowBand = exp(-pow(max(h + 0.02, 0.0) * 7.0, 2.0));
           col += horizonColor * glowBand * 0.32;
+
+          if (h > -0.02) {
+            vec3 moonDir = normalize(uMoonDir);
+            float md = max(dot(dir, moonDir), 0.0);
+            vec2 pp = dir.xz / max(dir.y + 0.24, 0.09);
+            // Slow drifting cloud deck lit from behind by the moon.
+            float n = fbm(pp * 0.62 + vec2(uTime * 0.007, uTime * 0.0025));
+            float n2 = fbm(pp * 1.75 - vec2(uTime * 0.011, 0.0) + 4.7);
+            float cloud = smoothstep(0.42, 0.8, n * 0.74 + n2 * 0.36);
+            cloud *= smoothstep(-0.02, 0.22, h) * (1.0 - 0.55 * smoothstep(0.62, 1.0, h));
+            vec3 cloudCol = mix(horizonColor * 1.35, uAccent, 0.32) + vec3(0.04, 0.052, 0.07) * n;
+            cloudCol += vec3(0.34, 0.41, 0.5) * pow(md, 7.0) * (0.3 + n * 0.95);
+            col = mix(col, cloudCol, cloud * 0.5);
+
+            // Faint tilted galactic band with dust lanes.
+            vec3 bandN = normalize(vec3(0.44, 0.3, 0.85));
+            float bd = abs(dot(dir, bandN));
+            float milky = exp(-bd * 5.6) * smoothstep(0.0, 0.32, h);
+            milky *= 0.4 + 0.6 * fbm(dir.xz * 4.2 + 3.0 + vec2(uTime * 0.002, 0.0));
+            col += vec3(0.075, 0.09, 0.13) * milky * (1.0 - cloud * 0.7);
+
+            // Atmospheric moon glow.
+            col += uAccent * pow(md, 24.0) * 0.05;
+            col += vec3(0.16, 0.22, 0.3) * pow(md, 180.0) * 0.22 * (1.0 - cloud * 0.5);
+          }
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -804,12 +1043,60 @@ export class World {
     this.stars = new THREE.Points(starGeo, this.starsMat);
     this.skyGroup.add(this.stars);
 
-    // Moon
-    this.moon = new THREE.Mesh(
-      new THREE.SphereGeometry(3.9, 24, 18),
-      new THREE.MeshBasicMaterial({ color: 0xdfeeff, fog: false, toneMapped: false }),
+    // A second field of brighter, tinted stars adds depth to the sky.
+    const brightCount = 76;
+    const bPos = new Float32Array(brightCount * 3);
+    const bCol = new Float32Array(brightCount * 3);
+    const brng = mulberry32(9917);
+    const tints = [
+      [0.82, 0.9, 1.0],
+      [0.95, 0.97, 1.0],
+      [1.0, 0.9, 0.76],
+      [0.74, 0.84, 1.0],
+      [0.9, 0.86, 1.0],
+    ];
+    for (let i = 0; i < brightCount; i++) {
+      const theta = brng() * Math.PI * 2;
+      const y = 0.12 + Math.pow(brng(), 0.62) * 0.88;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      const radius = 156 + brng() * 16;
+      bPos[i * 3] = Math.cos(theta) * r * radius;
+      bPos[i * 3 + 1] = y * radius;
+      bPos[i * 3 + 2] = Math.sin(theta) * r * radius;
+      const tint = tints[Math.floor(brng() * tints.length)];
+      const b = 0.6 + brng() * 0.4;
+      bCol[i * 3] = tint[0] * b;
+      bCol[i * 3 + 1] = tint[1] * b;
+      bCol[i * 3 + 2] = tint[2] * b;
+    }
+    const bGeo = new THREE.BufferGeometry();
+    bGeo.setAttribute('position', new THREE.BufferAttribute(bPos, 3));
+    bGeo.setAttribute('color', new THREE.BufferAttribute(bCol, 3));
+    this.brightStars = new THREE.Points(
+      bGeo,
+      new THREE.PointsMaterial({
+        map: makeGlowTexture(),
+        size: 2.35,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        sizeAttenuation: true,
+        toneMapped: false,
+        vertexColors: true,
+      }),
     );
-    this.moon.position.set(38, 62, -128);
+    this.skyGroup.add(this.brightStars);
+
+    // Moon: painted, cratered sphere with a tight rim halo and a wide bloom.
+    this.moon = new THREE.Mesh(
+      new THREE.SphereGeometry(5.1, 40, 28),
+      new THREE.MeshBasicMaterial({ map: makeMoonTexture(), color: 0xdfeeff, fog: false, toneMapped: false }),
+    );
+    this.moon.position.set(40, 65, -126);
+    this.moon.rotation.y = 1.1;
+    this.moon.rotation.z = 0.22;
     this.skyGroup.add(this.moon);
 
     this.moonHalo = new THREE.Sprite(
@@ -817,7 +1104,7 @@ export class World {
         map: makeGlowTexture(),
         color: 0x9fc6ff,
         transparent: true,
-        opacity: 0.18,
+        opacity: 0.3,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         depthTest: false,
@@ -825,9 +1112,44 @@ export class World {
         toneMapped: false,
       }),
     );
-    this.moonHalo.scale.set(30, 30, 1);
+    this.moonHalo.scale.set(26, 26, 1);
     this.moonHalo.position.copy(this.moon.position);
     this.skyGroup.add(this.moonHalo);
+
+    this.moonHaloWide = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: makeGlowTexture(),
+        color: 0x7fa8da,
+        transparent: true,
+        opacity: 0.1,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        depthTest: false,
+        fog: false,
+        toneMapped: false,
+      }),
+    );
+    this.moonHaloWide.scale.set(76, 76, 1);
+    this.moonHaloWide.position.copy(this.moon.position);
+    this.skyGroup.add(this.moonHaloWide);
+
+    // Occasional shooting star across the upper sky.
+    this.meteorMat = new THREE.SpriteMaterial({
+      map: makeMeteorTexture(),
+      color: 0xdcecff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      depthTest: false,
+      fog: false,
+      toneMapped: false,
+    });
+    this.meteor = new THREE.Sprite(this.meteorMat);
+    this.meteor.scale.set(26, 2.4, 1);
+    this.meteor.visible = false;
+    this.meteor.renderOrder = -6;
+    this.skyGroup.add(this.meteor);
 
     // Lights
     this.hemi = new THREE.HemisphereLight(0x6aa5c4, 0x15211a, 0.4);
@@ -862,9 +1184,13 @@ export class World {
     this.ambient.color.setHex(0x283a4c);
     (this.moon.material as THREE.MeshBasicMaterial).color.setHex(theme.moonColor);
     this.starsMat.opacity = theme.starOpacity;
+    (this.brightStars.material as THREE.PointsMaterial).opacity = Math.min(1, theme.starOpacity + 0.16);
     (this.moonHalo.material as THREE.SpriteMaterial).color.setHex(theme.moonColor);
+    const accent = this.skyMat.uniforms.uAccent.value as THREE.Color;
+    accent.setHex(theme.moonColor).lerp(new THREE.Color(theme.skyHorizon), 0.3);
+    const mistTint = new THREE.Color(theme.skyHorizon).lerp(new THREE.Color(0x9fb6b6), 0.4);
     for (const w of this.fogWisps) {
-      (w.sprite.material as THREE.SpriteMaterial).color.setHex(theme.skyHorizon).lerp(new THREE.Color(0x9fb6b6), 0.4);
+      (w.sprite.material as THREE.SpriteMaterial).color.copy(mistTint);
     }
   }
 
@@ -1270,7 +1596,11 @@ export class World {
     this.ambient.intensity = active ? 0.04 : this.theme.ambient;
     this.moon.visible = !active;
     this.moonHalo.visible = !active;
+    this.moonHaloWide.visible = !active;
     this.stars.visible = !active;
+    this.brightStars.visible = !active;
+    if (active) this.meteor.visible = false;
+    for (const w of this.fogWisps) w.sprite.visible = !active;
     this.coreSocketsOn = active ? 3 : 0;
     this.refreshRelaySockets();
   }
@@ -1339,6 +1669,135 @@ export class World {
     board.rotation.z = -0.16;
     board.rotation.y = 0.3;
     g.add(board);
+
+    // --- Canvas A-frame tent, woodpile, camp stools and field pack --------
+    const canvasMat = new THREE.MeshStandardMaterial({ color: 0x5c634d, roughness: 0.96, side: THREE.DoubleSide });
+    weatherMaterial(canvasMat, 'fabric', 2);
+    const canvasDarkMat = new THREE.MeshStandardMaterial({ color: 0x363c2d, roughness: 0.97, side: THREE.DoubleSide });
+    weatherMaterial(canvasDarkMat, 'fabric', 2);
+    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x4a3626, roughness: 0.72 });
+    weatherMaterial(leatherMat, 'fabric', 2);
+    const packMat = new THREE.MeshStandardMaterial({ color: 0x3d4c3a, roughness: 0.95 });
+    weatherMaterial(packMat, 'fabric', 2);
+    const ropeMat = new THREE.MeshStandardMaterial({ color: 0x8b8068, roughness: 0.92 });
+
+    const propBeam = (parent: THREE.Object3D, a: [number, number, number], b: [number, number, number], radius: number, mat: THREE.Material, seg = 6): THREE.Mesh => {
+      const va = new THREE.Vector3(...a);
+      const vb = new THREE.Vector3(...b);
+      const dir = vb.clone().sub(va);
+      const len = dir.length();
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, seg), mat);
+      m.position.copy(va).add(vb).multiplyScalar(0.5);
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      m.castShadow = true;
+      parent.add(m);
+      return m;
+    };
+    const propMesh = (parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.Mesh => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    };
+
+    // Tent (local +Z is the open entrance, facing the fire ring)
+    const tx = -5.6;
+    const tz = 3.2;
+    const tent = new THREE.Group();
+    tent.position.set(tx, this.terrainHeight(tx, tz) + 0.02, tz);
+    tent.rotation.y = 2.36;
+    g.add(tent);
+    const slope = 0.951;
+    propMesh(tent, new THREE.BoxGeometry(1.86, 0.045, 2.5), canvasMat, 0.525, 0.785, 0, 0, 0, -slope);
+    propMesh(tent, new THREE.BoxGeometry(1.86, 0.045, 2.5), canvasMat, -0.525, 0.785, 0, 0, 0, slope);
+    // Reinforced hem strips and a sagging ridge cap
+    propMesh(tent, new THREE.BoxGeometry(0.16, 0.07, 2.56), canvasDarkMat, 0, 1.545, 0, 0, 0, 0);
+    propMesh(tent, new THREE.BoxGeometry(0.09, 0.02, 2.46), canvasDarkMat, 0.99, 0.085, 0, 0, 0, -slope);
+    propMesh(tent, new THREE.BoxGeometry(0.09, 0.02, 2.46), canvasDarkMat, -0.99, 0.085, 0, 0, 0, slope);
+    // Ridge pole and crossed A-frame poles
+    propMesh(tent, new THREE.CylinderGeometry(0.038, 0.044, 2.9, 7), SHARED.woodDark, 0, 1.55, 0, Math.PI / 2, 0, 0);
+    for (const ez of [-1.18, 1.18]) {
+      propBeam(tent, [-0.66, 0.02, ez], [0.03, 1.72, ez], 0.032, SHARED.woodDark, 6);
+      propBeam(tent, [0.66, 0.02, ez], [-0.03, 1.72, ez], 0.032, SHARED.woodDark, 6);
+      propBeam(tent, [0, 1.5, ez * 1.07], [0, 1.5, ez * 1.62], 0.034, SHARED.woodDark, 6);
+    }
+    // Guy lines to ground pegs
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        propBeam(tent, [0, 1.5, sz * 1.3], [sx * 1.55, 0.03, sz * 2.0], 0.009, ropeMat, 4);
+        propMesh(tent, new THREE.ConeGeometry(0.035, 0.22, 5), SHARED.woodDark, sx * 1.55, 0.08, sz * 2.0, sx * 0.25, 0, -0.25 * sx);
+      }
+    }
+    // Back wall, rolled entrance flap, bedroll and a warm glow inside
+    propMesh(tent, new THREE.PlaneGeometry(1.8, 2.15), canvasDarkMat, 0, 0.74, -1.17, 0, 0, 0);
+    propMesh(tent, new THREE.CylinderGeometry(0.075, 0.075, 1.55, 8), canvasMat, 0, 1.34, 1.3, 0, 0, Math.PI / 2);
+    propMesh(tent, new THREE.CylinderGeometry(0.16, 0.16, 1.2, 12), new THREE.MeshStandardMaterial({ color: 0x6f5d43, roughness: 0.95 }), 0.3, 0.19, -0.3, 0, 0, Math.PI / 2);
+    propMesh(tent, new THREE.TorusGeometry(0.166, 0.018, 6, 14), leatherMat, 0.02, 0.19, -0.3, 0, Math.PI / 2, 0);
+    propMesh(tent, new THREE.TorusGeometry(0.166, 0.018, 6, 14), leatherMat, 0.58, 0.19, -0.3, 0, Math.PI / 2, 0);
+    propMesh(tent, new THREE.BoxGeometry(0.95, 0.09, 1.05), canvasDarkMat, -0.12, 0.09, -0.18, 0, 0.12, 0);
+    const tentGlow = makeThemeSprite(0xffb86a, 0.26, 1.5);
+    tentGlow.position.set(0, 0.82, -0.35);
+    tent.add(tentGlow);
+
+    // Stacked firewood: 4 + 3 + 2 logs, plus loose pieces
+    const woodX = -2.95;
+    const woodZ = 4.95;
+    const pile = new THREE.Group();
+    pile.position.set(woodX, this.terrainHeight(woodX, woodZ), woodZ);
+    pile.rotation.y = 0.32;
+    g.add(pile);
+    const logGeoProp = new THREE.CylinderGeometry(0.085, 0.092, 0.76, 10);
+    const rows: Array<[number, number]> = [
+      [4, 0.1],
+      [3, 0.255],
+      [2, 0.41],
+    ];
+    for (const [cnt, y] of rows) {
+      for (let i = 0; i < cnt; i++) {
+        const z = (i - (cnt - 1) / 2) * 0.19;
+        propMesh(pile, logGeoProp, (i + Math.round(y * 10)) % 2 === 0 ? SHARED.wood : SHARED.woodDark, 0, y, z, 0, (i % 2 ? 0.06 : -0.05), Math.PI / 2);
+      }
+    }
+    propMesh(pile, logGeoProp, SHARED.woodDark, 0.45, 0.09, 0.38, 0.1, 0.55, Math.PI / 2);
+    propMesh(pile, logGeoProp, SHARED.wood, -0.35, 0.09, 0.42, -0.05, 0.8, Math.PI / 2);
+    // Chopping block with a hatchet
+    propMesh(pile, new THREE.CylinderGeometry(0.24, 0.27, 0.36, 14), SHARED.woodDark, 0.72, 0.18, -0.12);
+    propBeam(pile, [0.72, 0.34, -0.12], [0.9, 0.72, 0.06], 0.022, SHARED.wood);
+    propMesh(pile, new THREE.BoxGeometry(0.2, 0.13, 0.035), SHARED.metal ?? SHARED.woodDark, 0.72, 0.36, -0.08, 0, 0.4, 0.5);
+
+    // Log stools around the cold fire ring
+    for (const [sx, sz, cr] of [
+      [1.35, -0.8, 0.9],
+      [-1.4, -0.72, -0.7],
+    ] as Array<[number, number, number]>) {
+      const sy = this.terrainHeight(sx, sz);
+      propMesh(g, new THREE.CylinderGeometry(0.27, 0.3, 0.42, 14), SHARED.wood, sx, sy + 0.21, sz, 0, cr, 0);
+      propMesh(g, new THREE.CylinderGeometry(0.255, 0.255, 0.025, 14), canvasDarkMat, sx, sy + 0.432, sz, 0, cr, 0);
+    }
+
+    // Field pack leaning by the tent
+    const packX = -3.85;
+    const packZ = 2.35;
+    const pack = new THREE.Group();
+    pack.position.set(packX, this.terrainHeight(packX, packZ) + 0.28, packZ);
+    pack.rotation.set(-0.13, 0.62, 0.05);
+    g.add(pack);
+    propMesh(pack, new THREE.BoxGeometry(0.44, 0.52, 0.26), packMat, 0, 0, 0);
+    propMesh(pack, new THREE.BoxGeometry(0.46, 0.2, 0.29), packMat, 0, 0.19, 0.005);
+    propMesh(pack, new THREE.BoxGeometry(0.34, 0.2, 0.1), canvasDarkMat, 0, -0.1, 0.15);
+    for (const s of [-1, 1]) {
+      propMesh(pack, new THREE.BoxGeometry(0.055, 0.5, 0.02), leatherMat, s * 0.12, -0.02, 0.145);
+      propMesh(pack, new THREE.BoxGeometry(0.05, 0.02, 0.26), leatherMat, s * 0.13, 0.27, 0);
+    }
+    propMesh(pack, new THREE.TorusGeometry(0.09, 0.018, 6, 12, Math.PI), leatherMat, 0, 0.34, 0.0, 0, 0, 0);
+    propMesh(pack, new THREE.CylinderGeometry(0.055, 0.055, 0.3, 10), SHARED.metal ?? SHARED.woodDark, 0.27, 0.05, 0.02, 0, 0, 0.2);
+
+    // Tent and woodpile block movement; small props are walk-around dressing.
+    this.staticColliders.push({ box: { minX: tx - 1.55, maxX: tx + 1.55, minZ: tz - 1.6, maxZ: tz + 1.6 }, active: () => true });
+    this.staticColliders.push({ box: { minX: woodX - 0.62, maxX: woodX + 1.1, minZ: woodZ - 0.58, maxZ: woodZ + 0.62 }, active: () => true });
   }
 
   /* ------------------------------------------------------------------ */
@@ -2060,9 +2519,11 @@ export class World {
 
     // Linear decay keeps the beam bright at mid range without blowing out
     // close plants and reeds to white.
+    // The light sits 0.95 m ahead of the eye so the first-person hand and
+    // torch body (0.2-0.7 m from the camera) are not blown out by it.
     const spot = new THREE.SpotLight(0xd4e8ff, 26, 44, 0.58, 0.78, 1.0);
-    spot.position.set(0.18, -0.16, 0.02);
-    spot.target.position.set(0.02, -0.03, -12);
+    spot.position.set(0.16, -0.14, -0.95);
+    spot.target.position.set(0.04, -0.04, -13);
     spot.castShadow = true;
     spot.shadow.mapSize.set(1024, 1024);
     spot.shadow.camera.near = 0.4;
@@ -2091,59 +2552,264 @@ export class World {
   /* HOLLOWS                                                             */
   /* ------------------------------------------------------------------ */
 
+  /**
+   * Hollow: a tall, antlered forest revenant. Tattered lathe cloak, exposed
+   * rib hoops around a glowing cyan core, jointed arms with long claws,
+   * elongated skull with fangs and glowing eyes. Limbs are stored on
+   * userData so updateHollows() can animate stalking, reaching and cowering.
+   */
   private makeHollowMesh(): THREE.Group {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.ConeGeometry(0.5, 2.35, 7), this.hollowMat);
-    body.position.y = 1.18;
+    const parts: HollowParts = { hems: [], eyeMats: [] };
+    g.userData.parts = parts;
+
+    const UP = new THREE.Vector3(0, 1, 0);
+    const limb = (
+      parent: THREE.Object3D,
+      a: [number, number, number],
+      b: [number, number, number],
+      r1: number,
+      r2: number,
+      mat: THREE.Material,
+      seg = 6,
+    ): THREE.Mesh => {
+      const va = new THREE.Vector3(...a);
+      const vb = new THREE.Vector3(...b);
+      const dir = vb.clone().sub(va);
+      const len = dir.length();
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r1, len, seg), mat);
+      m.position.copy(va).add(vb).multiplyScalar(0.5);
+      m.quaternion.setFromUnitVectors(UP, dir.normalize());
+      m.castShadow = true;
+      parent.add(m);
+      return m;
+    };
+
+    // --- Tattered cloak body: lathe profile with a ragged, torn hem --------
+    const profile: Array<[number, number]> = [
+      [0.66, 0.02],
+      [0.54, 0.26],
+      [0.42, 0.58],
+      [0.31, 1.0],
+      [0.25, 1.42],
+      [0.26, 1.86],
+      [0.42, 2.18],
+      [0.35, 2.38],
+      [0.2, 2.5],
+      [0.12, 2.6],
+    ];
+    const bodyGeo = new THREE.LatheGeometry(
+      profile.map(([r, y]) => new THREE.Vector2(r, y)),
+      16,
+    );
+    const bp = bodyGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < bp.count; i++) {
+      const x = bp.getX(i);
+      const y = bp.getY(i);
+      const z = bp.getZ(i);
+      const theta = Math.atan2(z, x);
+      const low = clamp(1 - y / 0.9, 0, 1);
+      const jag = 1 + low * (0.13 * Math.sin(theta * 5 + 0.7) + 0.07 * Math.sin(theta * 9 - 1.1));
+      const staX = x * jag;
+      const staZ = z * jag;
+      const staY = y - low * low * (0.1 + 0.12 * Math.max(0, Math.sin(theta * 5 + 1.3)));
+      bp.setXYZ(i, staX, staY, staZ);
+    }
+    bp.needsUpdate = true;
+    bodyGeo.computeVertexNormals();
+    const body = new THREE.Mesh(bodyGeo, this.hollowBarkMat);
     body.castShadow = true;
     g.add(body);
-    const shoulders = new THREE.Mesh(new THREE.SphereGeometry(0.34, 8, 7), this.hollowMat);
-    shoulders.scale.set(1.2, 0.62, 0.8);
-    shoulders.position.y = 2.25;
-    g.add(shoulders);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.25, 10, 8), this.hollowMat);
-    head.scale.set(0.85, 1.22, 0.92);
-    head.position.set(0, 2.62, 0.03);
+
+    // Torn cloak strips hanging from the waist, pivoted at the top so they sway.
+    const hemCount = 7;
+    for (let i = 0; i < hemCount; i++) {
+      const a = (i / hemCount) * Math.PI * 2 + 0.35;
+      const len = 0.72 + (i % 3) * 0.16;
+      const pivot = new THREE.Group();
+      pivot.position.set(Math.cos(a) * 0.36, 1.26 - (i % 2) * 0.1, Math.sin(a) * 0.36);
+      const strip = new THREE.Mesh(new THREE.ConeGeometry(0.075, len, 5), i % 2 === 0 ? this.hollowMat : this.hollowBarkMat);
+      strip.position.y = -len * 0.42;
+      strip.rotation.x = Math.PI;
+      strip.rotation.z = Math.cos(a) * 0.22;
+      strip.rotation.x += Math.sin(a) * 0.22;
+      pivot.add(strip);
+      g.add(pivot);
+      parts.hems.push(pivot);
+    }
+
+    // --- Exposed rib hoops and a glowing heart-core ------------------------
+    for (let i = 0; i < 5; i++) {
+      const y = 1.42 + i * 0.15;
+      const rr = 0.3 + Math.sin((i / 4) * Math.PI) * 0.11;
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.023, 6, 22), this.hollowRibMat);
+      rib.position.set(0, y, 0.09);
+      rib.rotation.x = Math.PI / 2 + (i - 2) * 0.06;
+      rib.scale.z = 0.86;
+      rib.castShadow = true;
+      g.add(rib);
+      // Broken rib ends jutting forward around the open chest cavity.
+      for (const s of [-1, 1]) {
+        limb(g, [s * 0.17, y, 0.2], [s * 0.07, y - 0.05 - (i % 2) * 0.03, 0.4], 0.023, 0.008, this.hollowRibMat, 5);
+      }
+    }
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0x9df4ff, toneMapped: false });
+    parts.coreMat = coreMat;
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), coreMat);
+    core.position.set(0, 1.8, 0.2);
+    core.scale.set(0.9, 1.3, 0.75);
+    g.add(core);
+    const coreGlow = makeThemeSprite(0x74e6f4, 0.36, 1.3);
+    coreGlow.position.set(0, 1.8, 0.27);
+    g.add(coreGlow);
+    // Weak cyan spill from the open chest onto ribs, claws and the ground.
+    const coreLight = new THREE.PointLight(0x52e2f2, 2.2, 5.5, 2);
+    coreLight.position.set(0, 1.8, 0.34);
+    g.add(coreLight);
+    parts.coreLight = coreLight;
+
+    // --- Shoulders, collar thorns and spine twigs --------------------------
+    for (const side of [-1, 1]) {
+      const shoulder = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 1), this.hollowBarkMat);
+      shoulder.position.set(side * 0.4, 2.26, 0);
+      shoulder.scale.set(1.25, 0.72, 1.0);
+      shoulder.rotation.set(side * 0.3, side * 0.5, side * 0.35);
+      shoulder.castShadow = true;
+      g.add(shoulder);
+      // Thorn branches sprouting from the shoulder
+      limb(g, [side * 0.5, 2.34, -0.02], [side * 0.82, 2.62, -0.12], 0.046, 0.014, this.hollowRibMat, 5);
+      limb(g, [side * 0.66, 2.46, -0.06], [side * 0.96, 2.42, 0.08], 0.026, 0.008, this.hollowRibMat, 5);
+      limb(g, [side * 0.58, 2.3, 0.12], [side * 0.78, 2.2, 0.34], 0.028, 0.008, this.hollowRibMat, 5);
+      limb(g, [side * 0.24, 2.42, -0.14], [side * 0.36, 2.95, -0.36], 0.04, 0.01, this.hollowRibMat, 5);
+    }
+    // Hanging spine fronds down the back
+    for (let i = 0; i < 3; i++) {
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 2.12 - i * 0.26, -0.3 - i * 0.03);
+      const frond = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.85 + i * 0.1, 5), this.hollowMat);
+      frond.position.y = -0.42;
+      frond.rotation.x = Math.PI - 0.25;
+      pivot.add(frond);
+      g.add(pivot);
+      parts.hems.push(pivot);
+    }
+
+    // --- Skull -------------------------------------------------------------
+    const head = new THREE.Group();
+    head.position.set(0, 2.58, 0.04);
     g.add(head);
-    // Long arms
-    for (const side of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.075, 1.7, 5), this.hollowMat);
-      arm.position.set(side * 0.52, 1.55, 0.05);
-      arm.rotation.z = side * 0.16;
-      arm.rotation.x = 0.1;
-      g.add(arm);
-      const hand = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.35, 4), this.hollowMat);
-      hand.position.set(side * 0.66, 0.68, 0.14);
-      hand.rotation.x = Math.PI;
-      g.add(hand);
+    parts.head = head;
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 12), this.hollowBarkMat);
+    skull.scale.set(0.8, 1.16, 0.98);
+    skull.castShadow = true;
+    head.add(skull);
+    const crown = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), this.hollowBarkMat);
+    crown.scale.set(1.05, 0.6, 1.0);
+    crown.position.set(0, 0.15, -0.04);
+    head.add(crown);
+    // Brow ridge and elongated muzzle
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.055, 0.13), this.hollowBarkMat);
+    brow.position.set(0, 0.1, 0.17);
+    brow.rotation.x = 0.2;
+    head.add(brow);
+    const muzzle = new THREE.Mesh(new THREE.ConeGeometry(0.115, 0.3, 7), this.hollowBarkMat);
+    muzzle.position.set(0, -0.12, 0.15);
+    muzzle.rotation.x = Math.PI - 0.25;
+    muzzle.scale.z = 0.8;
+    head.add(muzzle);
+    // Fangs
+    for (const s of [-1, 1]) {
+      limb(head, [s * 0.065, -0.16, 0.23], [s * 0.075, -0.32, 0.27], 0.022, 0.004, this.hollowRibMat, 5);
+      limb(head, [s * 0.14, -0.02, 0.14], [s * 0.21, -0.1, 0.2], 0.028, 0.006, this.hollowBarkMat, 5);
     }
-    // Branch-like antlers
-    const antlerMat = this.hollowMat;
-    const branches: Array<[number, number, number, number, number, number, number, number, number]> = [
-      [-0.12, 2.82, 0, -0.42, 3.55, 0, 0.018, 0, -0.35],
-      [0.12, 2.82, 0, 0.42, 3.55, 0, 0.018, 0, 0.35],
-      [-0.3, 3.32, 0, -0.62, 3.72, 0.05, 0.014, 0.1, -0.5],
-      [0.3, 3.32, 0, 0.62, 3.72, 0.05, 0.014, 0.1, 0.5],
-      [-0.38, 3.5, 0, -0.3, 3.9, -0.05, 0.012, -0.2, 0.12],
-      [0.38, 3.5, 0, 0.3, 3.9, -0.05, 0.012, -0.2, -0.12],
+    // Recessed sockets, bright eyes and per-hollow glow sprites
+    for (const side of [-1, 1]) {
+      const socket = new THREE.Mesh(new THREE.SphereGeometry(0.078, 10, 8), this.hollowMat);
+      socket.position.set(side * 0.1, 0.025, 0.17);
+      socket.scale.set(1, 0.82, 0.5);
+      head.add(socket);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 8), this.hollowEyeMat);
+      eye.position.set(side * 0.098, 0.025, 0.215);
+      eye.scale.set(1.15, 0.8, 0.7);
+      head.add(eye);
+      const glow = makeThemeSprite(0xffad5e, 0.72, 0.72);
+      glow.position.set(side * 0.098, 0.03, 0.26);
+      head.add(glow);
+      parts.eyeMats.push(glow.material as THREE.SpriteMaterial);
+    }
+    // Crown of branching antlers, two levels of tines each side
+    const antlers: Array<[number, number, number, number, number, number, number]> = [
+      [0.08, 0.2, 0, 0.4, 0.88, -0.02, 0.034],
+      [0.4, 0.88, -0.02, 0.68, 1.16, 0.06, 0.022],
+      [0.22, 0.48, -0.01, 0.58, 0.62, 0.16, 0.022],
+      [0.52, 1.02, 0.0, 0.44, 1.36, -0.08, 0.018],
+      [0.34, 0.72, -0.01, 0.2, 1.08, 0.12, 0.016],
+      [0.56, 0.58, 0.1, 0.74, 0.8, 0.22, 0.014],
     ];
-    for (const b of branches) {
-      const len = Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]);
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(b[6], b[6] * 1.5, len, 4), antlerMat);
-      m.position.set((b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2);
-      m.rotation.z = b[8];
-      m.rotation.x = b[7];
-      g.add(m);
-    }
-    // Eyes
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), this.hollowEyeMat);
-      eye.position.set(side * 0.095, 2.66, 0.24);
-      g.add(eye);
-      const glow = makeThemeSprite(0xffad5e, 0.65, 0.62);
-      glow.position.set(side * 0.095, 2.66, 0.27);
-      g.add(glow);
+      for (const [ax, ay, az, bx, by, bz, rad] of antlers) {
+        limb(head, [ax * side, ay, az], [bx * side, by, bz], rad, rad * 0.45, this.hollowRibMat, 5);
+      }
     }
+
+    // --- Jointed arms with long splayed claws ------------------------------
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Group();
+      arm.position.set(side * 0.46, 2.2, 0.02);
+      g.add(arm);
+      if (side < 0) parts.armL = arm;
+      else parts.armR = arm;
+      const joint = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 8), this.hollowBarkMat);
+      joint.castShadow = true;
+      arm.add(joint);
+      // Upper arm and longer forearm, bent slightly forward at the elbow
+      limb(arm, [0, 0, 0], [side * 0.2, -0.66, 0.16], 0.085, 0.062, this.hollowBarkMat, 7);
+      const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.078, 8, 6), this.hollowRibMat);
+      elbow.position.set(side * 0.2, -0.66, 0.16);
+      arm.add(elbow);
+      limb(arm, [side * 0.2, -0.66, 0.16], [side * 0.12, -1.48, 0.52], 0.066, 0.045, this.hollowBarkMat, 7);
+      // Elbow thorn
+      limb(arm, [side * 0.2, -0.66, 0.16], [side * 0.42, -0.58, -0.08], 0.04, 0.01, this.hollowRibMat, 5);
+      // Tattered sleeve ribbons hanging from the forearm
+      for (let k = 0; k < 2; k++) {
+        const t = 0.55 + k * 0.28;
+        const pivot = new THREE.Group();
+        pivot.position.set(side * (0.2 - 0.08 * t), -0.66 - 0.82 * t, 0.16 + 0.36 * t);
+        const ribbon = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.5 + k * 0.16, 4), this.hollowMat);
+        ribbon.position.y = -(0.25 + k * 0.08);
+        ribbon.rotation.x = Math.PI - 0.2;
+        pivot.add(ribbon);
+        arm.add(pivot);
+        parts.hems.push(pivot);
+      }
+      // Palm and four long finger claws
+      const wrist: [number, number, number] = [side * 0.12, -1.48, 0.52];
+      const palm = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), this.hollowBarkMat);
+      palm.position.set(...wrist);
+      palm.scale.set(1, 0.8, 1.25);
+      arm.add(palm);
+      const fingerTips: Array<[number, number, number]> = [
+        [side * 0.02, -2.08, 0.76],
+        [side * 0.11, -2.16, 0.7],
+        [side * 0.2, -2.1, 0.66],
+        [side * 0.27, -1.96, 0.64],
+      ];
+      for (let k = 0; k < fingerTips.length; k++) {
+        const [fx, fy, fz] = fingerTips[k];
+        limb(
+          arm,
+          [side * 0.12 + side * (k - 1.5) * 0.028, -1.48, 0.52],
+          [fx, fy, fz],
+          0.027,
+          0.004,
+          this.hollowRibMat,
+          5,
+        );
+      }
+      // Thumb claw
+      limb(arm, [side * 0.12, -1.48, 0.52], [side * -0.04, -1.82, 0.74], 0.026, 0.005, this.hollowRibMat, 5);
+    }
+
     return g;
   }
 
@@ -2161,6 +2827,7 @@ export class World {
       g.position.set(x, this.terrainHeight(x, z), z);
       g.visible = false;
       this.scene.add(g);
+      g.scale.setScalar(0.94 + rng() * 0.2);
       this.hollows.push({
         group: g,
         phase: rng() * 6.28,
@@ -2169,6 +2836,8 @@ export class World {
         cooldown: 0,
         orbitDir: i % 2 === 0 ? 1 : -1,
         speed: 1.65 + night * 0.12 + rng() * 0.2,
+        walk: rng() * 6.28,
+        parts: g.userData.parts as HollowParts,
       });
     }
   }
@@ -2319,7 +2988,50 @@ export class World {
       g.position.x = x;
       g.position.z = z;
       g.position.y = this.terrainHeight(x, z) + 0.07 + Math.sin(time * 1.7 + h.phase) * 0.07;
-      g.rotation.z = Math.sin(time * 0.8 + h.phase) * 0.035;
+
+      // --- Creature animation: stalk, reach, cower from the beam ------------
+      const chasing = h.stun <= 0 && !safe.safe && dist < chaseRange;
+      const close = dist < 7.5 && h.stun <= 0;
+      h.walk += dt * (h.stun > 0 ? 7.5 : chasing ? (slowed < 1 ? 2.4 : 6.0) : 1.15);
+      const stride = Math.sin(h.walk + h.phase);
+      g.rotation.z = Math.sin(time * 0.8 + h.phase) * 0.035 + stride * 0.022 * (chasing ? 1 : 0.3);
+      g.rotation.x = (chasing ? 0.1 + (close ? 0.07 : 0) : 0.025) + (h.stun > 0 ? -0.22 : 0);
+      const parts = h.parts;
+      if (parts.armL && parts.armR) {
+        const lift = h.stun > 0 ? 2.02 + Math.sin(time * 22 + h.phase) * 0.05 : chasing ? 0.62 + (close ? 0.6 : 0) : 0.16;
+        const swing = stride * 0.22 * (chasing ? 1 : 0.28);
+        parts.armL.rotation.x = -lift + swing;
+        parts.armR.rotation.x = -lift - swing;
+        parts.armL.rotation.z = 0.06 + Math.sin(h.walk * 0.5 + h.phase) * 0.07 + (h.stun > 0 ? -0.34 : 0);
+        parts.armR.rotation.z = -0.06 - Math.sin(h.walk * 0.5 + h.phase) * 0.07 + (h.stun > 0 ? 0.34 : 0);
+      }
+      if (parts.head) {
+        parts.head.rotation.x =
+          h.stun > 0
+            ? -0.52 + Math.sin(time * 19 + h.phase) * 0.07
+            : close
+              ? 0.18 + Math.sin(time * 4.2 + h.phase) * 0.04
+              : Math.sin(time * 0.9 + h.phase) * 0.08;
+        parts.head.rotation.z = Math.sin(time * 0.7 + h.phase * 1.3) * (h.stun > 0 ? 0.24 : 0.06);
+        parts.head.rotation.y = Math.sin(time * 0.5 + h.phase) * 0.13;
+      }
+      for (let j = 0; j < parts.hems.length; j++) {
+        const hp = parts.hems[j];
+        hp.rotation.x = Math.sin(time * 1.65 + j * 1.3 + h.phase) * 0.13 + (chasing ? 0.16 : 0) + stride * 0.06;
+        hp.rotation.z = Math.cos(time * 1.25 + j * 0.9 + h.phase) * 0.1;
+      }
+      const burn = 1 + Math.max(0, h.exposure) * 1.3;
+      const pulse = 0.8 + 0.2 * Math.sin(time * (2.3 + burn * 2.2) + h.phase);
+      if (parts.coreMat) {
+        const k = pulse * burn;
+        parts.coreMat.color.setRGB(0.4 * k, 0.88 * k, 1.0 * k);
+      }
+      if (parts.coreLight) {
+        parts.coreLight.intensity = (h.stun > 0 ? 0.8 : 2.2) * pulse * Math.min(2.2, burn);
+      }
+      for (const em of parts.eyeMats) {
+        em.opacity = clamp((0.52 + 0.4 * pulse) * (h.stun > 0 ? 0.72 : 1), 0.15, 1);
+      }
     }
     return { danger, damage, repelled, nearest };
   }
@@ -2615,28 +3327,243 @@ export class World {
       0.56,
     );
 
-    // Low drifting mist billboards
+    // Low drifting mist banks: tattered cloud textures hugging the ground,
+    // breathing slowly and gathering along the moonwell bank.
+    const mistMap = makeMistTexture();
     const rng = mulberry32(1701);
-    for (let i = 0; i < 10; i++) {
+    const addMist = (x: number, z: number, w: number, baseY: number, baseOpacity: number, speed: number, phase: number) => {
       const mat = new THREE.SpriteMaterial({
-        map: makeGlowTexture(),
+        map: mistMap,
         color: 0x4e7078,
         transparent: true,
-        opacity: 0.05 + rng() * 0.035,
+        opacity: baseOpacity,
         depthWrite: false,
         fog: false,
         toneMapped: false,
       });
       const sprite = new THREE.Sprite(mat);
+      const h = w * (0.2 + rng() * 0.11);
+      sprite.scale.set(w, h, 1);
+      sprite.position.set(x, baseY, z);
+      sprite.renderOrder = 1;
+      this.scene.add(sprite);
+      this.fogWisps.push({ sprite, x, z, baseY, phase, speed, baseOpacity });
+    };
+    for (let i = 0; i < 30; i++) {
       const a = rng() * Math.PI * 2;
-      const r = 10 + rng() * 55;
+      const r = 6 + Math.pow(rng(), 0.7) * 74;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
-      const w = 16 + rng() * 18;
-      sprite.scale.set(w, w * 0.36, 1);
-      sprite.position.set(x, this.terrainHeight(x, z) + 1.2 + rng() * 1.2, z);
-      this.scene.add(sprite);
-      this.fogWisps.push({ sprite, x, z, phase: rng() * 6.28, speed: 0.05 + rng() * 0.08 });
+      const w = 10 + rng() * 18;
+      const y = this.terrainHeight(x, z) + 0.5 + rng() * 1.5;
+      addMist(x, z, w, y, 0.07 + rng() * 0.1, 0.03 + rng() * 0.07, rng() * 6.28);
+    }
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2 + 0.4;
+      const r = 7.5 + rng() * 5.5;
+      const x = POND.x + Math.cos(a) * r;
+      const z = POND.z + Math.sin(a) * r;
+      const w = 13 + rng() * 12;
+      const y = Math.max(this.terrainHeight(x, z), this.pondFloorY) + 0.75 + rng() * 0.7;
+      addMist(x, z, w, y, 0.1 + rng() * 0.08, 0.025 + rng() * 0.04, rng() * 6.28);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* FIRE SPARKS AND SMOKE                                               */
+  /* ------------------------------------------------------------------ */
+
+  private buildFireFx(): void {
+    // --- Glowing embers rising from every campfire and lantern -----------
+    this.emberPos = new Float32Array(this.emberCount * 3);
+    this.emberCol = new Float32Array(this.emberCount * 3);
+    this.emberVel = new Float32Array(this.emberCount * 3);
+    this.emberLife = new Float32Array(this.emberCount);
+    this.emberMax = new Float32Array(this.emberCount).fill(1);
+    for (let i = 0; i < this.emberCount; i++) this.emberPos[i * 3 + 1] = -999;
+    const eGeo = new THREE.BufferGeometry();
+    eGeo.setAttribute('position', new THREE.BufferAttribute(this.emberPos, 3));
+    eGeo.setAttribute('color', new THREE.BufferAttribute(this.emberCol, 3));
+    const eMat = new THREE.PointsMaterial({
+      map: makeGlowTexture(),
+      size: 0.085,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexColors: true,
+      toneMapped: false,
+      fog: false,
+      sizeAttenuation: true,
+    });
+    this.emberPoints = new THREE.Points(eGeo, eMat);
+    this.emberPoints.frustumCulled = false;
+    this.emberPoints.renderOrder = 4;
+    this.scene.add(this.emberPoints);
+
+    // --- Soft smoke puffs using a world-sized point shader ---------------
+    this.smokePos = new Float32Array(this.smokeCount * 3);
+    this.smokeVel = new Float32Array(this.smokeCount * 3);
+    this.smokeLife = new Float32Array(this.smokeCount);
+    this.smokeMax = new Float32Array(this.smokeCount).fill(1);
+    this.smokeSize = new Float32Array(this.smokeCount);
+    const sGeo = new THREE.BufferGeometry();
+    const lifeArr = new Float32Array(this.smokeCount);
+    for (let i = 0; i < this.smokeCount; i++) {
+      this.smokePos[i * 3 + 1] = -999;
+      this.smokeSize[i] = 0.45 + this.fireFxRng() * 0.4;
+    }
+    sGeo.setAttribute('position', new THREE.BufferAttribute(this.smokePos, 3));
+    sGeo.setAttribute('aLife', new THREE.BufferAttribute(lifeArr, 1));
+    sGeo.setAttribute('aSize', new THREE.BufferAttribute(this.smokeSize, 1));
+    this.smokeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: makeMistTexture() },
+        uColor: { value: new THREE.Color(0x8c949b) },
+        uPixelScale: { value: 420 },
+      },
+      vertexShader: /* glsl */ `
+        attribute float aLife;
+        attribute float aSize;
+        varying float vLife;
+        uniform float uPixelScale;
+        void main() {
+          vLife = aLife;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          float grow = 1.0 + (1.0 - aLife) * 1.9;
+          gl_PointSize = aSize * grow * uPixelScale / max(0.6, -mv.z);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uMap;
+        uniform vec3 uColor;
+        varying float vLife;
+        void main() {
+          vec4 tex = texture2D(uMap, gl_PointCoord);
+          float fade = smoothstep(0.0, 0.2, vLife) * smoothstep(1.0, 0.62, vLife);
+          gl_FragColor = vec4(uColor, tex.a * fade * 1.45);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+      fog: false,
+      toneMapped: false,
+    });
+    this.smokePoints = new THREE.Points(sGeo, this.smokeMat);
+    this.smokePoints.frustumCulled = false;
+    this.smokePoints.renderOrder = 2;
+    this.scene.add(this.smokePoints);
+  }
+
+  private respawnEmber(i: number, fires: FireInfo[]): void {
+    const r = this.fireFxRng;
+    const f = fires[Math.floor(r() * fires.length)];
+    const camp = f.kind === 'campfire';
+    const gy = f.group.position.y;
+    this.emberPos[i * 3] = f.x + (r() - 0.5) * 0.36;
+    this.emberPos[i * 3 + 1] = gy + (camp ? 0.48 + r() * 0.38 : 1.68 + r() * 0.08);
+    this.emberPos[i * 3 + 2] = f.z + (r() - 0.5) * 0.36;
+    this.emberVel[i * 3] = (r() - 0.5) * 0.34;
+    this.emberVel[i * 3 + 1] = (camp ? 0.75 : 0.35) + r() * (camp ? 1.3 : 0.35);
+    this.emberVel[i * 3 + 2] = (r() - 0.5) * 0.34;
+    const life = 0.55 + r() * 1.05;
+    this.emberLife[i] = life;
+    this.emberMax[i] = life;
+  }
+
+  private respawnSmoke(i: number, f: FireInfo): void {
+    const r = this.fireFxRng;
+    this.smokePos[i * 3] = f.x + (r() - 0.5) * 0.3;
+    this.smokePos[i * 3 + 1] = f.group.position.y + 0.95 + r() * 0.25;
+    this.smokePos[i * 3 + 2] = f.z + (r() - 0.5) * 0.3;
+    this.smokeVel[i * 3] = (r() - 0.5) * 0.22 + 0.12;
+    this.smokeVel[i * 3 + 1] = 0.5 + r() * 0.38;
+    this.smokeVel[i * 3 + 2] = (r() - 0.5) * 0.22 - 0.05;
+    const life = 1.7 + r() * 1.5;
+    this.smokeLife[i] = life;
+    this.smokeMax[i] = life;
+    this.smokeSize[i] = 0.36 + r() * 0.36;
+  }
+
+  private updateFireFx(dt: number, time: number, inRelay: boolean): void {
+    const fires = inRelay
+      ? []
+      : this.fires.filter((f) => f.baseIntensity > 0 && (f.kind === 'campfire' || f.kind === 'lantern'));
+    const campfires = fires.filter((f) => f.kind === 'campfire');
+    const r = this.fireFxRng;
+
+    if (this.emberPoints) {
+      this.emberPoints.visible = !inRelay;
+      if (!inRelay) {
+        const pos = this.emberPoints.geometry.attributes.position as THREE.BufferAttribute;
+        const col = this.emberPoints.geometry.attributes.color as THREE.BufferAttribute;
+        for (let i = 0; i < this.emberCount; i++) {
+          let life = this.emberLife[i] - dt;
+          if (life <= 0) {
+            if (fires.length > 0) {
+              this.respawnEmber(i, fires);
+              life = this.emberLife[i];
+            } else {
+              this.emberLife[i] = 0;
+              col.setXYZ(i, 0, 0, 0);
+              pos.setXYZ(i, 0, -999, 0);
+              continue;
+            }
+          }
+          this.emberLife[i] = life;
+          const k = i * 3;
+          this.emberVel[k] += Math.sin(time * 3.1 + i * 1.7) * 0.28 * dt;
+          this.emberVel[k + 2] += Math.cos(time * 2.7 + i * 2.3) * 0.28 * dt;
+          this.emberPos[k] += this.emberVel[k] * dt;
+          this.emberPos[k + 1] += this.emberVel[k + 1] * dt;
+          this.emberPos[k + 2] += this.emberVel[k + 2] * dt;
+          pos.setXYZ(i, this.emberPos[k], this.emberPos[k + 1], this.emberPos[k + 2]);
+          const f = Math.max(0, life / this.emberMax[i]);
+          const twinkle = 0.75 + 0.25 * Math.sin(time * 17 + i * 4.1);
+          const glow = (0.08 + f * f) * twinkle;
+          col.setXYZ(i, 1.35 * glow, (0.48 + 0.3 * f) * glow, (0.17 + 0.12 * f) * glow);
+        }
+        pos.needsUpdate = true;
+        col.needsUpdate = true;
+      }
+    }
+
+    if (this.smokePoints && this.smokeMat) {
+      this.smokePoints.visible = !inRelay && campfires.length > 0;
+      if (!inRelay) {
+        this.smokeMat.uniforms.uPixelScale.value = window.innerHeight * 0.64 * Math.min(window.devicePixelRatio || 1, 1.6);
+        const pos = this.smokePoints.geometry.attributes.position as THREE.BufferAttribute;
+        const lifeAttr = this.smokePoints.geometry.attributes.aLife as THREE.BufferAttribute;
+        const sizeAttr = this.smokePoints.geometry.attributes.aSize as THREE.BufferAttribute;
+        for (let i = 0; i < this.smokeCount; i++) {
+          let life = this.smokeLife[i] - dt;
+          if (life <= 0) {
+            if (campfires.length > 0 && r() < dt * 3.4) {
+              this.respawnSmoke(i, campfires[Math.floor(r() * campfires.length)]);
+              life = this.smokeLife[i];
+              sizeAttr.setX(i, this.smokeSize[i]);
+            } else {
+              this.smokeLife[i] = 0;
+              lifeAttr.setX(i, 0);
+              pos.setXYZ(i, 0, -999, 0);
+              continue;
+            }
+          }
+          this.smokeLife[i] = life;
+          const k = i * 3;
+          this.smokeVel[k] += Math.sin(time * 0.8 + i) * 0.04 * dt;
+          this.smokePos[k] += this.smokeVel[k] * dt;
+          this.smokePos[k + 1] += this.smokeVel[k + 1] * dt;
+          this.smokePos[k + 2] += this.smokeVel[k + 2] * dt;
+          pos.setXYZ(i, this.smokePos[k], this.smokePos[k + 1], this.smokePos[k + 2]);
+          lifeAttr.setX(i, Math.max(0, life / this.smokeMax[i]));
+        }
+        pos.needsUpdate = true;
+        lifeAttr.needsUpdate = true;
+        sizeAttr.needsUpdate = true;
+      }
     }
   }
 
@@ -2648,6 +3575,49 @@ export class World {
     this.time = time;
     // Keep the sky dome and moon anchored around the player.
     this.skyGroup.position.set(cameraPos.x, 0, cameraPos.z);
+
+    // Drifting clouds, galactic band, slow star rotation and meteor showers.
+    this.skyMat.uniforms.uTime.value = time;
+    this.stars.rotation.y = time * 0.0022;
+    this.brightStars.rotation.y = time * 0.0022;
+    this.brightStars.visible = this.stars.visible;
+    const haloPulse = 1 + Math.sin(time * 0.6) * 0.035;
+    this.moonHalo.scale.set(26 * haloPulse, 26 * haloPulse, 1);
+    this.moonHaloWide.scale.set(76 * haloPulse, 76 * haloPulse, 1);
+    if (inRelay) {
+      this.meteor.visible = false;
+      this.meteorAge = -1;
+    } else if (this.meteorAge < 0) {
+      if (time >= this.meteorNext) {
+        const paths: Array<[[number, number, number], [number, number, number]]> = [
+          [[-118, 108, -128], [-38, 62, -134]],
+          [[-72, 112, -142], [12, 72, -124]],
+          [[92, 104, -124], [26, 58, -136]],
+          [[-128, 86, -108], [-62, 48, -142]],
+        ];
+        const p = paths[Math.floor(this.meteorRng() * paths.length)];
+        this.meteorFrom.set(...p[0]);
+        this.meteorTo.set(...p[1]);
+        this.meteorDur = 0.75 + this.meteorRng() * 0.4;
+        this.meteorAge = 0;
+        this.meteorMat.rotation =
+          Math.atan2(this.meteorTo.y - this.meteorFrom.y, this.meteorTo.x - this.meteorFrom.x);
+        this.meteor.visible = true;
+      }
+    } else {
+      this.meteorAge += dt;
+      const t = this.meteorAge / this.meteorDur;
+      if (t >= 1) {
+        this.meteor.visible = false;
+        this.meteorAge = -1;
+        this.meteorNext = time + 6 + this.meteorRng() * 11;
+      } else {
+        this.meteor.position.lerpVectors(this.meteorFrom, this.meteorTo, t);
+        const fade = Math.pow(Math.sin(Math.PI * t), 0.7);
+        this.meteorMat.opacity = fade * 0.9;
+        this.meteor.scale.set(24 * (0.55 + 0.45 * fade), 2.2, 1);
+      }
+    }
 
     // Flames, crystals, rings and lantern glow
     this.spinObjects(dt, time);
@@ -2750,15 +3720,18 @@ export class World {
       pos.needsUpdate = true;
     }
 
-    // Low mist
+    // Low mist banks drift, swell and breathe around the forest floor.
     for (const w of this.fogWisps) {
-      const dx = Math.sin(time * w.speed + w.phase) * 3.8;
-      const dz = Math.cos(time * w.speed * 0.7 + w.phase) * 2.6;
+      const dx = Math.sin(time * w.speed + w.phase) * 4.2;
+      const dz = Math.cos(time * w.speed * 0.7 + w.phase) * 3.0;
       w.sprite.position.x = w.x + dx;
       w.sprite.position.z = w.z + dz;
+      w.sprite.position.y = w.baseY + Math.sin(time * 0.21 + w.phase * 1.7) * 0.16;
+      const breathe = 0.82 + 0.18 * Math.sin(time * 0.23 + w.phase);
+      w.sprite.material.opacity = w.baseOpacity * breathe;
     }
-    void dt;
-    void inRelay;
+
+    this.updateFireFx(dt, time, inRelay);
   }
 
   private spinObjects(dt: number, time: number): void {
@@ -2808,5 +3781,19 @@ export class World {
 
   getNightTheme(): NightTheme {
     return this.theme;
+  }
+
+  getAtmosphereStats(): Record<string, unknown> {
+    return {
+      cloudSky: true,
+      moonTexture: (this.moon.material as THREE.MeshBasicMaterial).map !== null,
+      brightStars: 76,
+      slowStarDrift: true,
+      shootingStars: true,
+      mistBanks: this.fogWisps.length,
+      embers: this.emberCount,
+      smokePuffs: this.smokeCount,
+      hollowsDetailed: this.hollows.length,
+    };
   }
 }

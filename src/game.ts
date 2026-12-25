@@ -8,6 +8,7 @@ import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js';
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { GraphicsFx } from './gfx/environment';
 import { ColorGradeShader } from './gfx/post';
+import { ViewModel } from './gfx/viewmodel';
 import {
   BUILD_BY_ID,
   BUILD_ITEMS,
@@ -180,6 +181,7 @@ export class Game {
   private pitch = 0;
   private velX = 0;
   private velZ = 0;
+  private viewModel!: ViewModel;
   private bobPhase = 0;
   private bobAmp = 0;
   private fovCurrent = 52;
@@ -260,6 +262,7 @@ export class Game {
     // fractal trees, boulders, ruins, wind particles, volumetric shafts,
     // image-based GI probe and bounce lights.
     this.fx = new GraphicsFx(this.scene, this.camera, this.renderer, this.world);
+    this.viewModel = new ViewModel(this.camera);
 
     // Post-processing chain: HDR MSAA -> SSAO -> bloom -> depth of field ->
     // tone map/sRGB -> display-space colour grading.
@@ -1445,6 +1448,15 @@ export class Game {
       this.updateTitleCamera();
       this.world.updateVisuals(realDt, this.elapsed, this.camera.position, false);
       this.fx.update(realDt, this.elapsed, this.camera.position, false, true, false);
+      this.viewModel.update(realDt, this.elapsed, {
+        visible: false,
+        yaw: 0,
+        pitch: 0,
+        bobPhase: 0,
+        bobAmp: 0,
+        sprint: false,
+        flashOn: false,
+      });
       this.fx.prepareRefraction(this.renderer, this.camera, true);
       this.updatePostFx(false);
       if (this.audio.ready) {
@@ -1460,7 +1472,27 @@ export class Game {
     const inRelay = this.state.inRelay;
     this.world.updateVisuals(realDt, this.elapsed, this.camera.position, inRelay);
     this.fx.update(realDt, this.elapsed, this.camera.position, inRelay, false, this.world.isFlashlightOn());
+    const vmVisible =
+      this.mode === 'playing' &&
+      !this.ui.modal &&
+      !inRelay &&
+      !this.dead &&
+      !this.endingOpen &&
+      !this.transitioning;
+    this.viewModel.update(realDt, this.elapsed, {
+      visible: vmVisible,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      bobPhase: this.bobPhase,
+      bobAmp: this.bobAmp,
+      sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      flashOn: this.state.flashlightOn,
+    });
+    // Keep the close-up hand out of the pond refraction capture.
+    const vmShown = this.viewModel.root.visible;
+    this.viewModel.root.visible = false;
     this.fx.prepareRefraction(this.renderer, this.camera, !inRelay);
+    this.viewModel.root.visible = vmShown;
     this.updatePostFx(inRelay);
     if (this.audio.ready) {
       const safe = this.world.getSafeStatus(this.player.x, this.player.z, this.state.inRelay);
@@ -2001,6 +2033,8 @@ export class Game {
         postPasses: g.composer.passes.map((p) => p.constructor.name),
         depthOfField: !!g.bokeh && !!g.composer.passes.includes(g.bokeh),
         colorGrading: !!g.colorGrade && !!g.composer.passes.includes(g.colorGrade),
+        viewModel: g.viewModel.isBuilt,
+        atmosphere: g.world.getAtmosphereStats(),
         ambientOcclusionPass: !!g.ssao && !!g.composer.passes.includes(g.ssao),
         gradeFocus: g.gradeState.focus,
         bokehFocus: (g.bokeh.uniforms as unknown as Record<string, { value: number }>).focus.value,

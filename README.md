@@ -21,6 +21,9 @@ This is a complete, playable browser vertical slice — a self-contained web gam
 - **Atmosphere.** Procedural sky, volumetric light shafts, dynamic flashlight shadows, bloom, synthesized ambient audio, and a mission-style field radio.
 - **The Moonwell.** A new pond south-west of camp with a fractal-branching elder tree, a ruined stone circle carved with glowing memory glyphs, wet clearcoat shoreline stones, cattail reeds, lily pads, lotus blooms, ferns, wildflowers, fallen logs, and glowing mushrooms.
 - **Dense close-up detail.** 36 instanced meshes draw over 9,500 instances: multi-blade grass clumps, serrated ferns, wildflowers, glowing mushroom clusters, fallen mossy logs, ruin rubble, wet shore stones, floor pebbles, five-tier pine boughs and multi-clump shrubs. The ground uses a 2048 px colour map plus tiled normal, roughness and AO micro-detail.
+- **First-person presence.** A gloved hand holds a detailed PBR flashlight (machined cooling fins, steel strike bezel, glowing lens, lanyard, wrist strap, fabric sleeve) in the lower-right of the view. It breathes, swings with each step, lags behind fast mouse turns and drops slightly while sprinting.
+- **Living camp and sky.** The starting camp has a canvas A-frame tent with guy lines, bedroll and warm inner glow, a stacked woodpile with chopping block, log stools and a field pack. The sky adds a cratered painted moon, two halo layers, a second field of tinted bright stars, drifting lit clouds, a galactic band, slow star rotation and occasional shooting stars.
+- **Atmosphere and creatures.** 39 drifting mist banks hug the forest floor and pond, 150 embers and 64 smoke puffs rise from lit fires, and Hollows are rebuilt as tall antlered revenants with a tattered lathe cloak, exposed rib hoops around a pulsing cyan core, four-clawed arms, fangs and glowing eyes. They stalk with swinging arms, reach when close and cower with raised arms when the flashlight beam burns them.
 - **Persistence.** Progress, builds, memory, and settings save to `localStorage`; resume from the title screen.
 
 ## Rendering and simulation systems
@@ -40,12 +43,14 @@ All fifteen graphics features requested for the game are implemented as real, ac
 | **Caustics** | An animated five-layer caustic pattern is projected across the pond bed and submerged pebbles (additive shader), and it is visible through the refracting surface. |
 | **Subsurface scattering** | A shader-level view-dependent translucency/back-light term is injected into 14 materials: foliage, grass, ferns, shrubs, fractal canopies, reeds, lily pads, lotus petals, wildflowers, glowing mushrooms, and memory pods, so thin surfaces glow when lit from behind or at grazing angles. |
 | **Wind simulation** | A global wind field slowly veers and gusts. It drives GPU vertex sway on tree trunks, canopies, shrubs, grass, ferns, wildflowers, reeds, and branches, plus 110 drifting instanced leaves and 260 dust motes, and modulates pond ripples. |
-| **Volumetric light** | Twelve two-plane volumetric moon shafts with soft edges, vertical falloff, and flowing noise fill the forest and pond clearing. The flashlight adds a soft volumetric cone with view-angle edge fade and grain. Both are theme-tinted each night. |
+| **Volumetric light** | Twelve two-plane volumetric moon shafts with soft edges, vertical falloff, and flowing noise fill the forest and pond clearing. The flashlight adds a soft volumetric cone with view-angle edge fade and grain. Both are theme-tinted each night. The sky also layers a moon halo, drifting clouds lit from behind by the moon, and a galactic band. |
 | **Global illumination** | An image-based light probe (PMREM baked from a procedural night environment with moon, water-glow, and ember cards) lights all PBR surfaces; four dynamic radiosity bounce lights pick up the colour and position of active campfires; bloom and subsurface terms scatter that light. |
 | **Depth of field** | A `BokehPass` (with smooth dynamic focus) runs after bloom: focused around 8 m while exploring, 4.8 m in the Relay interior, and more cinematic on the title screen. |
 | **Color grading** | A final display-space `ShaderPass` applies radial chromatic aberration, lift/gain, warm-highlight/cool-shadow split toning, contrast, saturation, vignette, and animated film grain, with palettes for each night theme, the Relay, and the title screen. |
 
-The composer chain is: `RenderPass → SSAOPass → UnrealBloomPass → BokehPass → OutputPass → ColorGrade ShaderPass`. Call `window.__afterlight.graphics()` in the console to inspect the live feature state and post-pass list.
+The composer chain is: `RenderPass → SSAOPass → UnrealBloomPass → BokehPass → OutputPass → ColorGrade ShaderPass`. Call `window.__afterlight.graphics()` in the console to inspect the live feature state, instance counts, texture stats, atmosphere counts (`atmosphere`), the first-person view model flag (`viewModel`) and the post-pass list.
+
+**Presentation polish:** the first-person hand and flashlight are excluded from the SSAO/Bokeh depth pre-passes and the pond refraction capture, so they stay sharp and never appear inside reflections. Fire embers use a 150-point additive pool; smoke uses a 64-point world-sized shader; mist banks use a tiled procedural cloud texture. Hollows add five point lights at their chest cores (only five Hollows can exist at once).
 
 ## Controls
 
@@ -99,6 +104,7 @@ src/audio.ts        Procedural Web Audio soundscape and SFX
 src/textures.ts     Canvas-generated textures
 src/gfx/materials.ts     Procedural PBR/weathering maps (12 sets), wind and subsurface shader injection, noise displacement
 src/gfx/understory.ts    Procedural geometry builders for grass clumps, ferns, flowers, reeds, pine boughs, shrubs, logs, mushrooms, stones, rubble
+src/gfx/viewmodel.ts     First-person gloved hand and PBR flashlight with bob, breathing and look-lag sway
 src/gfx/water.ts         Moonwell pond: refraction target, caustics, reeds, lily pads, lotus, fireflies
 src/gfx/environment.ts   Fractal trees, boulders, ruin circle, volumetric shafts, flashlight beam, GI bounce lights, wind particles, debug stats
 src/gfx/post.ts          Colour grading shader
