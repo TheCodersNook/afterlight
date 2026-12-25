@@ -1,0 +1,34 @@
+name: afterlight-update
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch archive
+        run: |
+          curl -sSL -o /tmp/update.tar.xz https://afterlight-bootstrap-b5iod7-preview.freebuff.site/afterlight-update.tar.xz
+          echo "a7b8eaccf6b4a51a1731b3a5259f8f5da7f4db2f91633f7e45ee54055da6e3b7  /tmp/update.tar.xz" | sha256sum -c -
+      - name: Replace sources
+        run: |
+          rm -rf src public docs
+          tar -xJf /tmp/update.tar.xz -C .
+          ls src/gfx/understory.ts
+      - name: Build
+        run: |
+          npm ci
+          npm run build
+      - name: Remove workflow and push
+        run: |
+          rm -f .github/workflows/afterlight-update.yml
+          git config user.name "afterlight-bot"
+          git config user.email "afterlight-bot@users.noreply.github.com"
+          git add -A
+          git commit -m "Update Afterlight visuals: bough-whorl pines, leaf litter, camp fringe, richer grade"
+          git push origin main
