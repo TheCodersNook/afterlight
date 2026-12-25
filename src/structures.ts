@@ -409,13 +409,13 @@ export function buildRangerStation(scene: THREE.Scene, ox: number, oy: number, o
   cy(g, 0.34, 0.4, 0.16, W.metalDark, -1.35, 1.25, -0.75, 0, 0, 0, 12);
 
   // Lights
-  const porch = new THREE.PointLight(0xffa756, 42, 15, 1.7);
+  const porch = new THREE.PointLight(0xffa756, 16, 15, 1.7);
   porch.position.set(-1.7, 2.6, 3.7);
   g.add(porch);
-  const inside = new THREE.PointLight(0xffb066, 58, 13, 1.7);
+  const inside = new THREE.PointLight(0xffb066, 13, 13, 1.7);
   inside.position.set(0.8, 2.35, -1.0);
   g.add(inside);
-  const deskLamp = new THREE.PointLight(0xffbf7a, 18, 6, 1.8);
+  const deskLamp = new THREE.PointLight(0xffbf7a, 6, 6, 1.8);
   deskLamp.position.set(2.0, 1.45, -2.05);
   g.add(deskLamp);
 
@@ -723,10 +723,10 @@ export function buildEchoCabin(scene: THREE.Scene, ox: number, oy: number, oz: n
   });
 
   // Lights
-  const inside = new THREE.PointLight(0x59dff2, 78, 19, 1.7);
+  const inside = new THREE.PointLight(0x59dff2, 24, 19, 1.7);
   inside.position.set(0, 2.5, -0.4);
   g.add(inside);
-  const porch = new THREE.PointLight(0x47c7e2, 36, 13, 1.8);
+  const porch = new THREE.PointLight(0x47c7e2, 16, 13, 1.8);
   porch.position.set(0, 2.8, 4.2);
   g.add(porch);
   glowSprite(g, 0x58d8ee, 0.36, 9, 0, 2.6, 1.0);

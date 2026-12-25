@@ -20,10 +20,17 @@ import {
 } from './structures';
 import { makeGlowTexture } from './textures';
 import {
+  addGroundDetailMaterial,
   addSubsurface,
   addWindSway,
+  displaceGeometryNoise,
   weatherMaterial,
 } from './gfx/materials';
+import {
+  makeBushClumpGeometry,
+  makeGrassClumpGeometry,
+  makePineTierGeometry,
+} from './gfx/understory';
 
 export type NodeType = ResourceKey;
 export type LandmarkKey = keyof typeof LANDMARKS;
@@ -576,7 +583,126 @@ export class World {
       ctx.stroke();
     }
 
-    const tex = new THREE.CanvasTexture(c);
+    // Upscale to 2048 and paint crisp close-range detail: leaf litter, pebbles,
+    // twigs, moss speckle and the wet muddy rim around the moonwell.
+    const hi = document.createElement('canvas');
+    hi.width = 2048;
+    hi.height = 2048;
+    const hctx = hi.getContext('2d')!;
+    hctx.imageSmoothingEnabled = true;
+    hctx.drawImage(c, 0, 0, 2048, 2048);
+    const hppm = 2048 / span;
+    const hx = (v: number) => (v / span + 0.5) * 2048;
+    const hrng = mulberry32(4411);
+
+    // Wet, dark bank ring around the pond (with a damp moss halo).
+    const pondCx = hx(POND.x);
+    const pondCy = hx(POND.z);
+    const bank = hctx.createRadialGradient(
+      pondCx,
+      pondCy,
+      Math.max(0, POND.waterRadius - 1.0) * hppm,
+      pondCx,
+      pondCy,
+      (POND.clearR + 3.2) * hppm,
+    );
+    bank.addColorStop(0, 'rgba(6,14,13,0.8)');
+    bank.addColorStop(0.45, 'rgba(15,26,21,0.62)');
+    bank.addColorStop(0.78, 'rgba(26,38,29,0.28)');
+    bank.addColorStop(1, 'rgba(30,42,32,0)');
+    hctx.fillStyle = bank;
+    hctx.beginPath();
+    hctx.arc(pondCx, pondCy, (POND.clearR + 3.4) * hppm, 0, Math.PI * 2);
+    hctx.fill();
+
+    // Fine grain over the whole floor.
+    for (let i = 0; i < 16000; i++) {
+      const x = hrng() * 2048;
+      const y = hrng() * 2048;
+      const r = 0.6 + hrng() * 2.6;
+      const light = hrng();
+      hctx.fillStyle =
+        light > 0.58
+          ? `rgba(126,142,96,${0.035 + hrng() * 0.05})`
+          : `rgba(4,10,8,${0.05 + hrng() * 0.075})`;
+      hctx.beginPath();
+      hctx.arc(x, y, r, 0, Math.PI * 2);
+      hctx.fill();
+    }
+    // Fallen leaf litter: small tilted ochre, rust and olive leaves.
+    const leafPalette = ['#8a6636', '#74502b', '#9a7a45', '#5d4a2d', '#7d6a3a', '#4f5230', '#6f4226', '#a38752'];
+    for (let i = 0; i < 3200; i++) {
+      const x = hrng() * 2048;
+      const y = hrng() * 2048;
+      const w = 1.4 + hrng() * 4.2;
+      const h = w * (0.35 + hrng() * 0.35);
+      hctx.save();
+      hctx.translate(x, y);
+      hctx.rotate(hrng() * Math.PI);
+      hctx.globalAlpha = 0.16 + hrng() * 0.34;
+      hctx.fillStyle = leafPalette[Math.floor(hrng() * leafPalette.length)];
+      hctx.beginPath();
+      hctx.ellipse(0, 0, w, h, 0, 0, Math.PI * 2);
+      hctx.fill();
+      // pale midrib on larger leaves
+      if (w > 3) {
+        hctx.strokeStyle = 'rgba(190,168,110,0.35)';
+        hctx.lineWidth = 0.6;
+        hctx.beginPath();
+        hctx.moveTo(-w * 0.85, 0);
+        hctx.lineTo(w * 0.85, 0);
+        hctx.stroke();
+      }
+      hctx.restore();
+    }
+    // Scattered pebbles and grit.
+    for (let i = 0; i < 1500; i++) {
+      const x = hrng() * 2048;
+      const y = hrng() * 2048;
+      const r = 0.8 + Math.pow(hrng(), 1.8) * 4.5;
+      hctx.globalAlpha = 0.35 + hrng() * 0.4;
+      hctx.fillStyle = hrng() > 0.45 ? '#7c8582' : '#4c5654';
+      hctx.beginPath();
+      hctx.ellipse(x, y, r, r * (0.55 + hrng() * 0.35), hrng() * Math.PI, 0, Math.PI * 2);
+      hctx.fill();
+      hctx.globalAlpha = 0.3;
+      hctx.fillStyle = '#c4cfc8';
+      hctx.beginPath();
+      hctx.ellipse(x - r * 0.25, y - r * 0.2, r * 0.38, r * 0.22, 0, 0, Math.PI * 2);
+      hctx.fill();
+    }
+    hctx.globalAlpha = 1;
+    // Twigs and thin roots.
+    for (let i = 0; i < 420; i++) {
+      const x = hrng() * 2048;
+      const y = hrng() * 2048;
+      const len = 8 + hrng() * 34;
+      const a = hrng() * Math.PI * 2;
+      hctx.strokeStyle = hrng() > 0.3 ? 'rgba(32,24,16,0.5)' : 'rgba(92,74,50,0.48)';
+      hctx.lineWidth = 0.7 + hrng() * 1.8;
+      hctx.lineCap = 'round';
+      hctx.beginPath();
+      hctx.moveTo(x, y);
+      const mx = x + Math.cos(a) * len * 0.55 + (hrng() - 0.5) * 6;
+      const my = y + Math.sin(a) * len * 0.55 + (hrng() - 0.5) * 6;
+      hctx.quadraticCurveTo(mx, my, x + Math.cos(a) * len, y + Math.sin(a) * len);
+      hctx.stroke();
+    }
+    // Fine grass blades / moss tufts for close-up texture.
+    for (let i = 0; i < 6000; i++) {
+      const x = hrng() * 2048;
+      const y = hrng() * 2048;
+      const len = 2 + hrng() * 6;
+      const lean = (hrng() - 0.5) * 4;
+      hctx.strokeStyle = hrng() > 0.5 ? 'rgba(104,132,82,0.32)' : 'rgba(38,64,44,0.42)';
+      hctx.lineWidth = 0.7 + hrng() * 0.5;
+      hctx.beginPath();
+      hctx.moveTo(x, y);
+      hctx.lineTo(x + lean, y - len);
+      hctx.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(hi);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
     return tex;
@@ -596,9 +722,10 @@ export class World {
     geo.computeVertexNormals();
     const mat = new THREE.MeshStandardMaterial({
       map: this.makeGroundTexture(),
-      roughness: 0.98,
+      roughness: 1.0,
       metalness: 0.02,
     });
+    addGroundDetailMaterial(mat, 52);
     this.terrain = new THREE.Mesh(geo, mat);
     this.terrain.receiveShadow = true;
     this.terrain.name = 'terrain';
@@ -804,7 +931,8 @@ export class World {
     }
 
     const count = this.trees.length;
-    const trunkGeo = new THREE.CylinderGeometry(0.26, 0.4, 1, 6);
+    const trunkGeo = new THREE.CylinderGeometry(0.22, 0.46, 1, 10, 3);
+    displaceGeometryNoise(trunkGeo, 0.035, 2.4, 71, true);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96 });
     weatherMaterial(trunkMat, 'bark');
     addWindSway(trunkMat, { amount: 0.022, heightMin: 0.0, heightMax: 0.5, frequency: 1.15 });
@@ -816,14 +944,13 @@ export class World {
 
     const foliageMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 1,
-      flatShading: true,
+      roughness: 0.96,
     });
     weatherMaterial(foliageMat, 'leaf');
-    addWindSway(foliageMat, { amount: 0.058, heightMin: -0.5, heightMax: 0.5, frequency: 1.55 });
-    addSubsurface(foliageMat, { color: 0x4fb894, strength: 0.58, power: 2.35 });
-    const coneGeo = new THREE.ConeGeometry(1, 1, 7);
-    for (let l = 0; l < 3; l++) {
+    addWindSway(foliageMat, { amount: 0.05, heightMin: -0.5, heightMax: 0.5, frequency: 1.55 });
+    addSubsurface(foliageMat, { color: 0x3f9f82, strength: 0.42, power: 2.35 });
+    const coneGeo = makePineTierGeometry();
+    for (let l = 0; l < 5; l++) {
       const mesh = new THREE.InstancedMesh(coneGeo, foliageMat, count);
       mesh.castShadow = true;
       mesh.receiveShadow = false;
@@ -838,10 +965,10 @@ export class World {
       const cold = crng();
       this.treeColor.setHSL(0.075 + cold * 0.04, 0.22 + crng() * 0.12, 0.115 + crng() * 0.055);
       this.trunkMesh.setColorAt(i, this.treeColor);
-      for (let l = 0; l < 3; l++) {
-        const hue = 0.38 + crng() * 0.055;
-        const sat = 0.34 + crng() * 0.18;
-        const light = 0.095 + l * 0.016 + crng() * 0.04;
+      for (let l = 0; l < 5; l++) {
+        const hue = 0.355 + crng() * 0.06;
+        const sat = 0.25 + crng() * 0.15;
+        const light = 0.068 + l * 0.016 + crng() * 0.032;
         this.treeColor.setHSL(hue, sat, light);
         this.foliageMeshes[l].setColorAt(i, this.treeColor);
       }
@@ -854,19 +981,19 @@ export class World {
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     });
 
-    // Low shrubs
-    const bushGeo = new THREE.IcosahedronGeometry(1, 1);
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+    // Low shrubs: clusters of several noisy leaf masses, instanced.
+    const bushGeo = makeBushClumpGeometry(303);
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true });
     weatherMaterial(bushMat, 'leaf');
-    addWindSway(bushMat, { amount: 0.05, heightMin: 0.0, heightMax: 1.0, frequency: 1.7 });
-    addSubsurface(bushMat, { color: 0x58bf92, strength: 0.48, power: 2.3 });
-    const bushCount = 300;
+    addWindSway(bushMat, { amount: 0.05, heightMin: 0.05, heightMax: 0.95, frequency: 1.7 });
+    addSubsurface(bushMat, { color: 0x58bf92, strength: 0.42, power: 2.3 });
+    const bushCount = 380;
     const bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushCount);
     bushes.receiveShadow = true;
     let bi = 0;
     let tries = 0;
     const brng = mulberry32(312);
-    while (bi < bushCount && tries < 5000) {
+    while (bi < bushCount && tries < 6500) {
       tries++;
       const r = 12 + Math.sqrt(brng()) * 88;
       const a = brng() * Math.PI * 2;
@@ -875,65 +1002,67 @@ export class World {
       if (this.insideClearing(x, z, -0.5)) continue;
       if (this.distanceToPaths(x, z) < 2.8) continue;
       const y = this.terrainHeight(x, z);
-      const s = 0.55 + brng() * 0.95;
-      this.dummy.position.set(x, y + s * 0.34, z);
+      const s = 0.5 + brng() * 0.85;
+      this.dummy.position.set(x, y - 0.05 * s, z);
       this.dummy.rotation.set(0, brng() * 6.28, 0);
-      this.dummy.scale.set(s * (0.9 + brng() * 0.5), s * 0.55, s * (0.9 + brng() * 0.5));
+      this.dummy.scale.set(s * (0.95 + brng() * 0.5), s * (0.8 + brng() * 0.35), s * (0.95 + brng() * 0.5));
       this.dummy.updateMatrix();
       bushes.setMatrixAt(bi, this.dummy.matrix);
-      this.treeColor.setHSL(0.33 + brng() * 0.07, 0.28 + brng() * 0.16, 0.1 + brng() * 0.055);
+      this.treeColor.setHSL(0.32 + brng() * 0.08, 0.3 + brng() * 0.15, 0.09 + brng() * 0.055);
       bushes.setColorAt(bi, this.treeColor);
       bi++;
     }
     bushes.count = bi;
+    if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
     this.scene.add(bushes);
 
-    // Grass tufts
-    const grassGeo = new THREE.ConeGeometry(0.085, 0.72, 3);
-    grassGeo.translate(0, 0.36, 0);
-    const grassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+    // Grass tufts: multi-blade clumps, dense near the playable centre.
+    const grassGeo = makeGrassClumpGeometry(404, 11, 0.58);
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, side: THREE.DoubleSide });
     weatherMaterial(grassMat, 'leaf');
-    addWindSway(grassMat, { amount: 0.17, heightMin: 0.04, heightMax: 0.72, frequency: 2.1 });
-    addSubsurface(grassMat, { color: 0x5fc68a, strength: 0.5, power: 2.2 });
-    const grassCount = 1500;
+    addWindSway(grassMat, { amount: 0.12, heightMin: 0.02, heightMax: 0.6, frequency: 2.0 });
+    addSubsurface(grassMat, { color: 0x4aa878, strength: 0.3, power: 2.2 });
+    const grassCount = 3600;
     const grass = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
+    grass.receiveShadow = true;
     let gi = 0;
     tries = 0;
     const grng = mulberry32(818);
-    while (gi < grassCount && tries < 7000) {
+    while (gi < grassCount && tries < 18000) {
       tries++;
-      const r = 5 + Math.sqrt(grng()) * 88;
+      const r = grng() < 0.74 ? 4 + Math.sqrt(grng()) * 52 : 52 + Math.sqrt(grng()) * 42;
       const a = grng() * Math.PI * 2;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
       if (this.insideClearing(x, z, -4.5) && grng() < 0.78) continue;
       if (this.distanceToPaths(x, z) < 1.7 && grng() < 0.85) continue;
       const y = this.terrainHeight(x, z);
-      const s = 0.6 + grng() * 1.15;
-      this.dummy.position.set(x, y, z);
-      this.dummy.rotation.set((grng() - 0.5) * 0.25, grng() * 6.28, (grng() - 0.5) * 0.25);
-      this.dummy.scale.set(s, s * (0.7 + grng() * 0.8), s);
+      const s = 0.56 + grng() * 0.56;
+      this.dummy.position.set(x, y - 0.01, z);
+      this.dummy.rotation.set(0, grng() * 6.28, 0);
+      this.dummy.scale.set(s * (0.95 + grng() * 0.3), s * (0.8 + grng() * 0.5), s * (0.95 + grng() * 0.3));
       this.dummy.updateMatrix();
       grass.setMatrixAt(gi, this.dummy.matrix);
-      this.treeColor.setHSL(0.3 + grng() * 0.08, 0.26 + grng() * 0.14, 0.115 + grng() * 0.06);
+      this.treeColor.setHSL(0.29 + grng() * 0.085, 0.3 + grng() * 0.15, 0.1 + grng() * 0.065);
       grass.setColorAt(gi, this.treeColor);
       gi++;
     }
     grass.count = gi;
+    if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
     this.scene.add(grass);
 
     // Scatter rocks
     const rockGeo = new THREE.DodecahedronGeometry(0.6, 0);
     const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true });
     weatherMaterial(rockMat, 'rock');
-    const rockCount = 34;
+    const rockCount = 48;
     const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
     rocks.castShadow = true;
     rocks.receiveShadow = true;
     let ri = 0;
     tries = 0;
     const rrng = mulberry32(2323);
-    while (ri < rockCount && tries < 900) {
+    while (ri < rockCount && tries < 1300) {
       tries++;
       const r = 14 + Math.sqrt(rrng()) * 74;
       const a = rrng() * Math.PI * 2;
@@ -966,11 +1095,13 @@ export class World {
     this.trunkMesh.setMatrixAt(i, this.dummy.matrix);
 
     const layerData = [
-      { cy: 0.56, h: 0.46, r: 2.25 },
-      { cy: 0.73, h: 0.38, r: 1.78 },
-      { cy: 0.88, h: 0.31, r: 1.3 },
+      { cy: 0.46, h: 0.36, r: 2.36 },
+      { cy: 0.58, h: 0.33, r: 2.02 },
+      { cy: 0.7, h: 0.3, r: 1.65 },
+      { cy: 0.81, h: 0.27, r: 1.28 },
+      { cy: 0.91, h: 0.23, r: 0.9 },
     ];
-    for (let l = 0; l < 3; l++) {
+    for (let l = 0; l < 5; l++) {
       const f = layerData[l];
       if (t.kind === 1) {
         this.dummy.position.set(t.x, -100, t.z);
@@ -1927,7 +2058,9 @@ export class World {
     camera.add(rig);
     this.flashlightRig = rig;
 
-    const spot = new THREE.SpotLight(0xd4e8ff, 88, 42, 0.56, 0.68, 1.42);
+    // Linear decay keeps the beam bright at mid range without blowing out
+    // close plants and reeds to white.
+    const spot = new THREE.SpotLight(0xd4e8ff, 26, 44, 0.58, 0.78, 1.0);
     spot.position.set(0.18, -0.16, 0.02);
     spot.target.position.set(0.02, -0.03, -12);
     spot.castShadow = true;
@@ -2465,10 +2598,10 @@ export class World {
       0,
       3,
       26,
-      0.36,
+      0.28,
       512,
       [0xffb45c, 0xffd27c, 0x7fe6ff],
-      0.82,
+      0.74,
     );
     this.makeMoteCloud(
       FOG_FREE_MOTE_COUNTS.wild,
@@ -2476,10 +2609,10 @@ export class World {
       0,
       18,
       82,
-      0.48,
+      0.36,
       620,
       [0x7fe0ef, 0xffbd70, 0x9ae8cf, 0x6ecbe0],
-      0.62,
+      0.56,
     );
 
     // Low drifting mist billboards

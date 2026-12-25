@@ -3,7 +3,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { POND } from '../data';
 import { mulberry32, smoothstep } from '../noise';
 import {
+  PBR_BUILD_TIMINGS,
   SSS_UNIFORMS,
+  WEATHER_KINDS,
   WIND_UNIFORMS,
   addSubsurface,
   addWindSway,
@@ -12,6 +14,17 @@ import {
   weatherMaterial,
   weatherSceneMaterials,
 } from './materials';
+import {
+  makeFernGeometry,
+  makeGrassClumpGeometry,
+  makeFlowerBloomGeometry,
+  makeFlowerStemGeometry,
+  makeLogGeometry,
+  makeMushroomClusterGeometry,
+  makeRubbleGeometry,
+  makeShoreStoneGeometry,
+  makeWindLeafGeometry,
+} from './understory';
 import { PondSystem } from './water';
 import type { NightTheme, World } from '../world';
 
@@ -39,47 +52,69 @@ const UP = new THREE.Vector3(0, 1, 0);
 /* FRACTAL BRANCHING TREE GENERATOR                                    */
 /* ------------------------------------------------------------------ */
 
-function generateFractalTree(seed: number): FractalVariant {
+function generateFractalTree(seed: number, maxDepth = 4, hero = false): FractalVariant {
   const rng = mulberry32(seed);
   const segments: THREE.BufferGeometry[] = [];
   const leaves: THREE.BufferGeometry[] = [];
   const tips: THREE.Vector3[] = [];
-  const maxDepth = 4;
+  const leafBase = new THREE.IcosahedronGeometry(1, 1);
 
   const addLeafCluster = (pos: THREE.Vector3, size: number, extra = 1): void => {
-    const cluster = new THREE.IcosahedronGeometry(1, 0);
+    const cluster = leafBase.clone();
+    // Jitter each clump so neighbouring leaf masses never share a silhouette.
+    const cp = cluster.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < cp.count; i++) {
+      const k = 0.85 + rng() * 0.3;
+      cp.setXYZ(i, cp.getX(i) * k, cp.getY(i) * k, cp.getZ(i) * k);
+    }
+    cp.needsUpdate = true;
+    cluster.computeVertexNormals();
     const euler = new THREE.Euler(rng() * Math.PI, rng() * Math.PI * 2, rng() * Math.PI);
     const scale = new THREE.Vector3(
-      size * (0.85 + rng() * 0.5),
-      size * (0.55 + rng() * 0.32) * extra,
-      size * (0.85 + rng() * 0.5),
+      size * (0.9 + rng() * 0.45),
+      size * (0.5 + rng() * 0.28) * extra,
+      size * (0.9 + rng() * 0.45),
     );
     cluster.applyMatrix4(new THREE.Matrix4().compose(pos.clone(), new THREE.Quaternion().setFromEuler(euler), scale));
     leaves.push(cluster);
   };
 
+  // A main clump plus smaller satellite sprays makes the canopy read as
+  // clusters of leaves rather than single balls.
+  const addLeafSpray = (at: THREE.Vector3, dir: THREE.Vector3, size: number): void => {
+    addLeafCluster(at, size);
+    const count = hero ? 2 : 1;
+    for (let s = 0; s < count; s++) {
+      const ang = rng() * Math.PI * 2;
+      const off = new THREE.Vector3(Math.cos(ang), (rng() - 0.5) * 0.8, Math.sin(ang))
+        .multiplyScalar(0.24 + rng() * 0.3)
+        .addScaledVector(dir, 0.16 + rng() * 0.24);
+      addLeafCluster(at.clone().add(off), size * (0.56 + rng() * 0.26), 0.9);
+    }
+  };
+
   const grow = (start: THREE.Vector3, dir: THREE.Vector3, len: number, rad: number, depth: number): void => {
     const end = start.clone().addScaledVector(dir, len);
-    const topRad = rad * 0.64;
-    const seg = new THREE.CylinderGeometry(topRad, rad, len, depth > 2 ? 6 : 4, 1, true);
+    const topRad = rad * 0.66;
+    const seg = new THREE.CylinderGeometry(topRad, rad, len, depth > 2 ? 8 : depth > 0 ? 6 : 4, 2, true);
     seg.translate(0, len / 2, 0);
     const q = new THREE.Quaternion().setFromUnitVectors(UP, dir);
     seg.applyQuaternion(q);
     seg.translate(start.x, start.y, start.z);
     segments.push(seg);
 
-    if (depth <= 0 || rad < 0.03) {
+    if (depth <= 0 || rad < 0.028) {
       tips.push(end.clone());
-      addLeafCluster(end, 0.62 + rng() * 0.55);
+      addLeafSpray(end, dir, 0.48 + rng() * 0.34);
       return;
     }
 
-    // A couple of leafy tufts along the upper boughs breaks up the silhouette.
-    if (depth <= 2 && rng() < 0.72) {
-      addLeafCluster(start.clone().addScaledVector(dir, len * 0.62), 0.48 + rng() * 0.42, 0.9);
+    // Leafy tufts along the upper boughs break up the silhouette.
+    if (depth <= 2 && rng() < (hero ? 0.82 : 0.66)) {
+      addLeafCluster(start.clone().addScaledVector(dir, len * (0.55 + rng() * 0.3)), 0.34 + rng() * 0.3, 0.88);
     }
 
-    const children = depth >= 3 ? 3 : rng() < 0.42 ? 3 : 2;
+    const children = depth >= 3 ? 3 : rng() < 0.5 ? 3 : 2;
     const axisBase = new THREE.Vector3().crossVectors(dir, Math.abs(dir.y) > 0.82 ? new THREE.Vector3(1, 0, 0.2) : UP);
     if (axisBase.lengthSq() < 1e-4) axisBase.set(1, 0, 0);
     axisBase.normalize();
@@ -92,15 +127,31 @@ function generateFractalTree(seed: number): FractalVariant {
       childDir.y += 0.13;
       childDir.normalize();
       const childStart = depth >= 3 ? start.clone().addScaledVector(dir, len * (0.72 + rng() * 0.28)) : end;
-      grow(childStart, childDir, len * (0.65 + rng() * 0.09), topRad * (0.76 + rng() * 0.08), depth - 1);
+      grow(childStart, childDir, len * (0.64 + rng() * 0.09), topRad * (0.72 + rng() * 0.1), depth - 1);
     }
   };
 
   const trunkDir = new THREE.Vector3((rng() - 0.5) * 0.14, 1, (rng() - 0.5) * 0.14).normalize();
-  grow(new THREE.Vector3(0, 0, 0), trunkDir, 2.9, 0.4, maxDepth);
+  grow(new THREE.Vector3(0, 0, 0), trunkDir, 2.9, 0.44, maxDepth);
+
+  // Buttress roots flare out from the base so instanced trees sit in the soil.
+  const rootCount = 6;
+  for (let r = 0; r < rootCount; r++) {
+    const a = (r / rootCount) * Math.PI * 2 + (rng() - 0.5) * 0.36;
+    const len = 0.78 + rng() * 0.34;
+    const root = new THREE.CylinderGeometry(0.05, 0.16, len, 5, 1, true);
+    root.translate(0, len / 2, 0);
+    const rootDir = new THREE.Vector3(Math.cos(a), -0.42 - rng() * 0.12, Math.sin(a)).normalize();
+    root.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, rootDir));
+    root.translate(Math.cos(a) * 0.16, 0.36, Math.sin(a) * 0.16);
+    segments.push(root);
+  }
 
   const branchGeo = mergeGeometries(segments, false);
   const leafGeo = mergeGeometries(leaves, false);
+  leafBase.dispose();
+  for (const s of segments) s.dispose();
+  for (const l of leaves) l.dispose();
   if (!branchGeo || !leafGeo) throw new Error('Fractal tree geometry merge failed');
   branchGeo.computeBoundingSphere();
   leafGeo.computeBoundingSphere();
@@ -143,8 +194,21 @@ function makeBoulderGeometry(seed: number): THREE.BufferGeometry {
 export interface GraphicsDebugInfo {
   noiseDisplacement: string;
   fractalBranching: { variants: number; instancedTrees: number; heroTree: boolean; segments: number };
-  instancing: { instancedMeshes: number };
-  pbrMaterials: { weatheredMaterials: number; textureSets: number };
+  instancing: {
+    instancedMeshes: number;
+    totalInstances: number;
+    fractalTrees: number;
+    saplings: number;
+    ferns: number;
+    flowers: number;
+    mushrooms: number;
+    logs: number;
+    rubble: number;
+    wetStones: number;
+    pondGrass: number;
+    pebbles: number;
+  };
+  pbrMaterials: { weatheredMaterials: number; textureSets: number; physicalMaterials: number; textureBuildMs: number };
   weathering: string;
   ambientOcclusion: string;
   waterRefraction: { enabled: boolean; target: string };
@@ -181,7 +245,7 @@ export class GraphicsFx {
   private bounceLights: BounceLight[] = [];
   private leafMesh: THREE.InstancedMesh | null = null;
   private leafState: Array<{ x: number; z: number; y: number; phase: number; spin: number; size: number }> = [];
-  private heroMushrooms: THREE.Group[] = [];
+  private heroMushrooms: THREE.Object3D[] = [];
   private dust: THREE.Points | null = null;
   private dustBase: Float32Array | null = null;
   private dustPhase: Float32Array | null = null;
@@ -197,6 +261,9 @@ export class GraphicsFx {
     weathered: 0,
     sssMaterials: 6,
     instancedMeshes: 0,
+    totalInstances: 0,
+    physicalMaterials: 0,
+    textureSets: 0,
     boulders: 0,
     shafts: 0,
     leaves: 0,
@@ -204,6 +271,15 @@ export class GraphicsFx {
     bounceLights: 0,
     heroX: 0,
     heroZ: 0,
+    saplings: 0,
+    ferns: 0,
+    flowers: 0,
+    mushrooms: 0,
+    logs: 0,
+    rubble: 0,
+    wetStones: 0,
+    pondGrass: 0,
+    pebbles: 0,
   };
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, world: World) {
@@ -225,6 +301,7 @@ export class GraphicsFx {
 
     this.buildFractalTrees();
     this.buildBouldersAndRuins();
+    this.buildUnderstory();
     this.buildVolumetricShafts();
     this.buildFlashlightBeam();
     this.buildBounceLights();
@@ -234,10 +311,26 @@ export class GraphicsFx {
 
     // Count instancing already present in the forest plus the new meshes.
     let instanced = 0;
+    let instances = 0;
+    const physical = new Set<THREE.Material>();
     scene.traverse((o) => {
-      if ((o as THREE.InstancedMesh).isInstancedMesh) instanced++;
+      const im = o as THREE.InstancedMesh;
+      if (im.isInstancedMesh) {
+        instanced++;
+        instances += im.count;
+      }
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) {
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if ((m as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) physical.add(m);
+        }
+      }
     });
     this.stats.instancedMeshes = instanced;
+    this.stats.totalInstances = instances;
+    this.stats.physicalMaterials = physical.size;
+    this.stats.textureSets = WEATHER_KINDS.length;
   }
 
   /* ---------------------------- GI ENV MAP ---------------------------- */
@@ -309,12 +402,20 @@ export class GraphicsFx {
     const spots: TreeSpot[] = [];
     const placed: Array<{ x: number; z: number }> = [];
 
-    const tryPlace = (x: number, z: number, minDist: number, checkWorld: boolean, radius = 1.1): boolean => {
+    const tryPlace = (
+      x: number,
+      z: number,
+      minDist: number,
+      checkWorld: boolean,
+      radius = 1.1,
+      scaleMin = 0.82,
+      scaleMax = 1.32,
+    ): boolean => {
       if (Math.hypot(x, z) > 92) return false;
       if (dist2(x, z, POND.x, POND.z) < POND.clearR + 1.0) return false;
       if (checkWorld && !this.world.isEnvSpotFree(x, z, radius)) return false;
       for (const p of placed) if (dist2(x, z, p.x, p.z) < minDist) return false;
-      const scale = 0.82 + rng() * 0.5;
+      const scale = scaleMin + rng() * (scaleMax - scaleMin);
       spots.push({ x, z, rot: rng() * Math.PI * 2, scale, variant: spots.length % 3 });
       placed.push({ x, z });
       this.world.addEnvObstacle(x, z, 0.5 * scale + 0.18);
@@ -343,6 +444,16 @@ export class GraphicsFx {
       const a = rng() * Math.PI * 2;
       const r = 20 + Math.sqrt(rng()) * 62;
       tryPlace(Math.cos(a) * r, Math.sin(a) * r, 4.2, true, 1.4);
+    }
+    // Young saplings fill the understorey around the moonwell clearing.
+    let sapTries = 0;
+    while (this.stats.saplings < 18 && sapTries < 400) {
+      sapTries++;
+      const a = rng() * Math.PI * 2;
+      const r = POND.clearR + 1.4 + rng() * 9.5;
+      if (tryPlace(POND.x + Math.cos(a) * r, POND.z + Math.sin(a) * r, 2.2, true, 0.55, 0.34, 0.58)) {
+        this.stats.saplings++;
+      }
     }
 
     const branchMat = new THREE.MeshStandardMaterial({ color: 0x766857, roughness: 0.95, metalness: 0.02 });
@@ -379,7 +490,7 @@ export class GraphicsFx {
         const bark = 0.68 + rng() * 0.25;
         this.tmpColor.setRGB(0.56 * bark, 0.5 * bark, 0.43 * bark);
         branches.setColorAt(i, this.tmpColor);
-        this.tmpColor.setHSL(0.36 + rng() * 0.06, 0.26 + rng() * 0.14, 0.14 + rng() * 0.07);
+        this.tmpColor.setHSL(0.35 + rng() * 0.07, 0.3 + rng() * 0.16, 0.17 + rng() * 0.085);
         canopy.setColorAt(i, this.tmpColor);
       }
       branches.instanceMatrix.needsUpdate = true;
@@ -391,8 +502,9 @@ export class GraphicsFx {
     }
     this.stats.instancedTrees = spots.length;
 
-    // Hero elder tree on the far bank: larger, deeper recursion, luminous pods.
-    const heroVariant = variants[0];
+    // Hero elder tree on the far bank: larger, one extra level of recursion,
+    // more leaf sprays and luminous pods.
+    const heroVariant = generateFractalTree(8851, 5, true);
     const heroRng = mulberry32(8802);
     let heroX = POND.x - 9.4;
     let heroZ = POND.z + 9.6;
@@ -412,10 +524,10 @@ export class GraphicsFx {
     hero.name = 'elder-tree';
     hero.position.set(heroX, heroY - 0.15, heroZ);
     hero.rotation.y = 0.7;
-    hero.scale.setScalar(1.75);
+    hero.scale.setScalar(1.62);
     // The hero tree is a single mesh (not instanced), so it needs its own
     // canopy material with a real dark-leaf base colour instead of white.
-    const heroCanopyMat = new THREE.MeshStandardMaterial({ color: 0x3d7263, roughness: 0.9, flatShading: true });
+    const heroCanopyMat = new THREE.MeshStandardMaterial({ color: 0x4a8474, roughness: 0.88, flatShading: true });
     weatherMaterial(heroCanopyMat, 'leaf');
     addWindSway(heroCanopyMat, { amount: 0.05, heightMin: 1.8, heightMax: 8.6, frequency: 1.28 });
     addSubsurface(heroCanopyMat, { color: 0x4fae90, strength: 0.32, power: 2.3 });
@@ -439,14 +551,23 @@ export class GraphicsFx {
     addSubsurface(podMat, { color: 0x9fe4ff, strength: 0.55, power: 1.6 });
     this.stats.sssMaterials++;
     this.heroPodsMat = podMat;
-    const podCount = Math.min(9, heroVariant.tips.length);
+    const podCount = Math.min(14, heroVariant.tips.length);
+    const podMesh = new THREE.InstancedMesh(podGeo, podMat, podCount);
+    podMesh.name = 'elder-memory-pods';
     for (let i = 0; i < podCount; i++) {
       const tip = heroVariant.tips[Math.floor((i + 0.5) * (heroVariant.tips.length / podCount)) % heroVariant.tips.length];
-      const pod = new THREE.Mesh(podGeo, podMat);
-      pod.position.set(tip.x + (heroRng() - 0.5) * 0.4, tip.y - 0.35 - heroRng() * 0.5, tip.z + (heroRng() - 0.5) * 0.4);
-      pod.scale.setScalar(0.75 + heroRng() * 0.7);
-      hero.add(pod);
+      this.dummy.position.set(
+        tip.x + (heroRng() - 0.5) * 0.45,
+        tip.y - 0.35 - heroRng() * 0.55,
+        tip.z + (heroRng() - 0.5) * 0.45,
+      );
+      this.dummy.rotation.set(heroRng() * 0.6, heroRng() * 6.28, heroRng() * 0.6);
+      this.dummy.scale.setScalar(0.7 + heroRng() * 0.75);
+      this.dummy.updateMatrix();
+      podMesh.setMatrixAt(i, this.dummy.matrix);
     }
+    podMesh.instanceMatrix.needsUpdate = true;
+    hero.add(podMesh);
     // Glowing mushrooms clustered around the roots.
     const capMat = new THREE.MeshStandardMaterial({
       color: 0x8bd2c8,
@@ -458,27 +579,33 @@ export class GraphicsFx {
     this.stats.sssMaterials++;
     const stemMat = new THREE.MeshStandardMaterial({ color: 0x8ca8a4, roughness: 0.85 });
     weatherMaterial(stemMat, 'leaf');
-    const mushroomCap = new THREE.SphereGeometry(0.17, 9, 5, 0, Math.PI * 2, 0, Math.PI / 2);
-    const mushroomStem = new THREE.CylinderGeometry(0.035, 0.055, 0.24, 6);
+    const mushroomCap = new THREE.SphereGeometry(0.17, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+    const mushroomStem = new THREE.CylinderGeometry(0.035, 0.055, 0.24, 7);
+    const heroCapMesh = new THREE.InstancedMesh(mushroomCap, capMat, 11);
+    const heroStemMesh = new THREE.InstancedMesh(mushroomStem, stemMat, 11);
+    heroCapMesh.name = 'elder-mushroom-caps';
+    heroStemMesh.name = 'elder-mushroom-stems';
     for (let i = 0; i < 11; i++) {
       const a = heroRng() * Math.PI * 2;
       const r = 2.1 + heroRng() * 2.1;
       const mx = heroX + Math.cos(a) * r;
       const mz = heroZ + Math.sin(a) * r;
       const my = this.world.terrainHeight(mx, mz);
-      const m = new THREE.Group();
-      const cap = new THREE.Mesh(mushroomCap, capMat);
-      cap.scale.setScalar(0.8 + heroRng() * 0.9);
-      cap.position.y = 0.18 + cap.scale.x * 0.1;
-      m.add(cap);
-      const stem = new THREE.Mesh(mushroomStem, stemMat);
-      stem.position.y = 0.11;
-      stem.scale.set(cap.scale.x, cap.scale.x, cap.scale.x);
-      m.add(stem);
-      m.position.set(mx, my, mz);
-      this.scene.add(m);
-      this.heroMushrooms.push(m);
+      const s = 0.8 + heroRng() * 0.9;
+      this.dummy.rotation.set(0, heroRng() * 6.28, 0);
+      this.dummy.position.set(mx, my + 0.18 + s * 0.1, mz);
+      this.dummy.scale.setScalar(s);
+      this.dummy.updateMatrix();
+      heroCapMesh.setMatrixAt(i, this.dummy.matrix);
+      this.dummy.position.set(mx, my + 0.11 * s, mz);
+      this.dummy.scale.setScalar(s);
+      this.dummy.updateMatrix();
+      heroStemMesh.setMatrixAt(i, this.dummy.matrix);
     }
+    heroCapMesh.instanceMatrix.needsUpdate = true;
+    heroStemMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(heroCapMesh, heroStemMesh);
+    this.heroMushrooms.push(heroCapMesh, heroStemMesh);
 
     const heroLight = new THREE.PointLight(0x49c4d2, 5.5, 15, 2);
     heroLight.position.set(0.2, 4.6, 0.2);
@@ -496,15 +623,17 @@ export class GraphicsFx {
 
   private buildBouldersAndRuins(): void {
     const rng = mulberry32(40217);
-    const rockMat = new THREE.MeshStandardMaterial({
-      color: 0xb7c0ba,
-      roughness: 0.9,
-      metalness: 0.04,
+    const rockMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.72,
+      metalness: 0.03,
       vertexColors: true,
       flatShading: true,
+      clearcoat: 0.32,
+      clearcoatRoughness: 0.42,
     });
     weatherMaterial(rockMat, 'rock');
-    rockMat.color.setHex(0x7c8782);
+    rockMat.color.setHex(0x7c8883);
 
     const geos = [makeBoulderGeometry(101), makeBoulderGeometry(202), makeBoulderGeometry(303)];
     const perVariant: Array<Array<{ x: number; z: number; s: number; sy: number; rot: number }>> = [[], [], []];
@@ -528,7 +657,7 @@ export class GraphicsFx {
 
     // Shoreline boulders: half-submerged, moss-capped.
     let tries = 0;
-    while (perVariant.flat().length < 20 && tries < 500) {
+    while (perVariant.flat().length < 28 && tries < 700) {
       tries++;
       const a = rng() * Math.PI * 2;
       const r = 7.0 + rng() * 3.8;
@@ -541,7 +670,7 @@ export class GraphicsFx {
     // Forest floor erratics.
     tries = 0;
     let total = perVariant.flat().length;
-    while (total < 38 && tries < 600) {
+    while (total < 58 && tries < 900) {
       tries++;
       const a = rng() * Math.PI * 2;
       const r = 18 + Math.sqrt(rng()) * 66;
@@ -630,6 +759,359 @@ export class GraphicsFx {
 
   /* -------------------------- VOLUMETRIC LIGHT ------------------------ */
 
+  /* ---------------------- INSTANCED UNDERSTORY ----------------------- */
+
+  private buildUnderstory(): void {
+    const rng = mulberry32(73193);
+    const dummy = this.dummy;
+    const addMesh = (
+      name: string,
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      count: number,
+      castShadow: boolean,
+      receiveShadow: boolean,
+    ): THREE.InstancedMesh => {
+      const mesh = new THREE.InstancedMesh(geo, mat, count);
+      mesh.name = name;
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = receiveShadow;
+      this.group.add(mesh);
+      return mesh;
+    };
+    const finish = (mesh: THREE.InstancedMesh, count: number): void => {
+      mesh.count = count;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    };
+    let tries = 0;
+
+    // --- Fallen mossy logs: first, so smaller plants grow around them ------
+    const logGeo = makeLogGeometry(91);
+    const logMat = new THREE.MeshStandardMaterial({ color: 0x9a8167, roughness: 0.92, metalness: 0.02 });
+    weatherMaterial(logMat, 'bark');
+    const logTarget = 16;
+    const logMesh = addMesh('fallen-logs', logGeo, logMat, logTarget, true, true);
+    let li = 0;
+    tries = 0;
+    while (li < logTarget && tries < 1100) {
+      tries++;
+      const a = rng() * Math.PI * 2;
+      const r = 16 + Math.sqrt(rng()) * 72;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      if (!this.world.isEnvSpotFree(x, z, 1.45)) continue;
+      const s = 0.72 + rng() * 0.65;
+      dummy.position.set(x, this.world.terrainHeight(x, z) + 0.2 * s, z);
+      dummy.rotation.set((rng() - 0.5) * 0.18, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
+      dummy.scale.set(s, s * (0.85 + rng() * 0.3), s);
+      dummy.updateMatrix();
+      logMesh.setMatrixAt(li, dummy.matrix);
+      const v = 0.72 + rng() * 0.28;
+      this.tmpColor.setRGB(v, v * 0.98, v * 0.94);
+      logMesh.setColorAt(li, this.tmpColor);
+      this.world.addEnvObstacle(x, z, 0.78 * s);
+      li++;
+    }
+    finish(logMesh, li);
+    this.stats.logs = li;
+
+    // --- Wet shoreline stones: physical clearcoat gives the moonwell a wet rim
+    const stoneGeo = makeShoreStoneGeometry(71);
+    const wetMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.3,
+      metalness: 0.02,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.16,
+      envMapIntensity: 1.35,
+    });
+    weatherMaterial(wetMat, 'rock');
+    wetMat.color.setHex(0xffffff);
+    wetMat.envMapIntensity = 1.35;
+    const wetTarget = 88;
+    const wetMesh = addMesh('shore-wet-stones', stoneGeo, wetMat, wetTarget, false, true);
+    let wi = 0;
+    tries = 0;
+    while (wi < wetTarget && tries < 3200) {
+      tries++;
+      const a = rng() * Math.PI * 2;
+      const r = 7.5 + rng() * 3.8;
+      const x = POND.x + Math.cos(a) * r;
+      const z = POND.z + Math.sin(a) * r;
+      const y = this.world.terrainHeight(x, z);
+      if (y < this.pond.waterY - 0.46 || y > this.pond.waterY + 0.32) continue;
+      if (!this.world.isEnvSpotFree(x, z, 0.06, true)) continue;
+      const s = 0.1 + Math.pow(rng(), 1.7) * 0.4;
+      dummy.position.set(x, Math.min(y, this.pond.waterY - 0.03) + s * 0.12, z);
+      dummy.rotation.set((rng() - 0.5) * 0.5, rng() * 6.28, (rng() - 0.5) * 0.5);
+      dummy.scale.set(s * (0.9 + rng() * 0.5), s * (0.6 + rng() * 0.35), s * (0.85 + rng() * 0.45));
+      dummy.updateMatrix();
+      wetMesh.setMatrixAt(wi, dummy.matrix);
+      const v = 0.4 + rng() * 0.32;
+      this.tmpColor.setRGB(v * 0.9, v * 0.99, v * 0.95);
+      wetMesh.setColorAt(wi, this.tmpColor);
+      wi++;
+    }
+    finish(wetMesh, wi);
+    this.stats.wetStones = wi;
+
+    // --- Small mossy pebbles across the forest floor ----------------------
+    const pebbleMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.58,
+      metalness: 0.02,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.42,
+    });
+    weatherMaterial(pebbleMat, 'stone');
+    pebbleMat.color.setHex(0xffffff);
+    const pebbleTarget = 150;
+    const pebbleMesh = addMesh('floor-pebbles', stoneGeo, pebbleMat, pebbleTarget, false, true);
+    let pi = 0;
+    tries = 0;
+    while (pi < pebbleTarget && tries < 4200) {
+      tries++;
+      const a = rng() * Math.PI * 2;
+      const r = 12 + Math.sqrt(rng()) * 68;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      if (!this.world.isEnvSpotFree(x, z, 0.08)) continue;
+      const s = 0.055 + Math.pow(rng(), 1.6) * 0.24;
+      dummy.position.set(x, this.world.terrainHeight(x, z) + s * 0.16, z);
+      dummy.rotation.set((rng() - 0.5) * 0.7, rng() * 6.28, (rng() - 0.5) * 0.7);
+      dummy.scale.set(s * (0.9 + rng() * 0.6), s * (0.5 + rng() * 0.4), s * (0.8 + rng() * 0.5));
+      dummy.updateMatrix();
+      pebbleMesh.setMatrixAt(pi, dummy.matrix);
+      const v = 0.34 + rng() * 0.3;
+      this.tmpColor.setRGB(v * 0.94, v * 0.98, v * 1.0);
+      pebbleMesh.setColorAt(pi, this.tmpColor);
+      pi++;
+    }
+    finish(pebbleMesh, pi);
+    this.stats.pebbles = pi;
+
+    // --- Fallen ruin blocks scattered around the standing stones ----------
+    const rubbleGeo = makeRubbleGeometry(881);
+    const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x8a9798, roughness: 0.92, flatShading: true });
+    weatherMaterial(rubbleMat, 'stone');
+    const rubbleTarget = 18;
+    const rubbleMesh = addMesh('ruin-rubble', rubbleGeo, rubbleMat, rubbleTarget, true, true);
+    let rubi = 0;
+    tries = 0;
+    while (rubi < rubbleTarget && tries < 1400) {
+      tries++;
+      const a = 0.2 + rng() * 1.28;
+      const r = 10.7 + rng() * 2.9;
+      const x = POND.x + Math.cos(a) * r;
+      const z = POND.z + Math.sin(a) * r;
+      if (!this.world.isEnvSpotFree(x, z, 0.12, true)) continue;
+      const s = 0.42 + rng() * 0.85;
+      dummy.position.set(x, this.world.terrainHeight(x, z) + s * 0.13, z);
+      dummy.rotation.set((rng() - 0.5) * 0.5, rng() * 6.28, (rng() - 0.5) * 0.55);
+      dummy.scale.set(s * (0.8 + rng() * 0.6), s * (0.65 + rng() * 0.45), s * (0.8 + rng() * 0.6));
+      dummy.updateMatrix();
+      rubbleMesh.setMatrixAt(rubi, dummy.matrix);
+      const v = 0.62 + rng() * 0.34;
+      this.tmpColor.setRGB(v * 0.92, v * 0.98, v);
+      rubbleMesh.setColorAt(rubi, this.tmpColor);
+      rubi++;
+    }
+    finish(rubbleMesh, rubi);
+    this.stats.rubble = rubi;
+
+    // --- Ferns: a lush bank around the pond and scattered forest fronds ----
+    const fernGeo = makeFernGeometry(501);
+    const fernMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84, side: THREE.DoubleSide });
+    weatherMaterial(fernMat, 'leaf');
+    addWindSway(fernMat, { amount: 0.12, heightMin: 0.03, heightMax: 0.85, frequency: 1.9 });
+    addSubsurface(fernMat, { color: 0x3f9a70, strength: 0.22, power: 2.1 });
+    this.stats.sssMaterials++;
+    const fernTarget = 660;
+    const ferns = addMesh('ferns', fernGeo, fernMat, fernTarget, false, true);
+    let fi = 0;
+    tries = 0;
+    while (fi < fernTarget && tries < 11000) {
+      tries++;
+      let x = 0;
+      let z = 0;
+      let y = 0;
+      if (fi < 290) {
+        const a = rng() * Math.PI * 2;
+        const r = 8.0 + rng() * 3.2;
+        x = POND.x + Math.cos(a) * r;
+        z = POND.z + Math.sin(a) * r;
+        y = this.world.terrainHeight(x, z);
+        if (y < this.pond.waterY - 0.04 || y > this.pond.waterY + 1.0) continue;
+        if (!this.world.isEnvSpotFree(x, z, 0.14, true)) continue;
+      } else {
+        const a = rng() * Math.PI * 2;
+        const r = 13 + Math.sqrt(rng()) * 74;
+        x = Math.cos(a) * r;
+        z = Math.sin(a) * r;
+        if (!this.world.isEnvSpotFree(x, z, 0.24)) continue;
+        y = this.world.terrainHeight(x, z);
+      }
+      const s = 0.52 + rng() * 0.6;
+      dummy.position.set(x, y - 0.02, z);
+      dummy.rotation.set((rng() - 0.5) * 0.14, rng() * 6.28, (rng() - 0.5) * 0.14);
+      dummy.scale.set(s * (0.85 + rng() * 0.35), s * (0.8 + rng() * 0.35), s * (0.85 + rng() * 0.35));
+      dummy.updateMatrix();
+      ferns.setMatrixAt(fi, dummy.matrix);
+      this.tmpColor.setHSL(0.3 + rng() * 0.075, 0.32 + rng() * 0.15, 0.11 + rng() * 0.075);
+      ferns.setColorAt(fi, this.tmpColor);
+      fi++;
+    }
+    finish(ferns, fi);
+    this.stats.ferns = fi;
+
+    // --- Dense grass clumps along the moonwell bank ------------------------
+    const bankGrassGeo = makeGrassClumpGeometry(909, 12, 0.62);
+    const bankGrassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, side: THREE.DoubleSide });
+    weatherMaterial(bankGrassMat, 'leaf');
+    addWindSway(bankGrassMat, { amount: 0.11, heightMin: 0.02, heightMax: 0.64, frequency: 2.05 });
+    addSubsurface(bankGrassMat, { color: 0x4aa878, strength: 0.28, power: 2.2 });
+    this.stats.sssMaterials++;
+    const bankGrassTarget = 460;
+    const bankGrass = addMesh('moonwell-bank-grass', bankGrassGeo, bankGrassMat, bankGrassTarget, false, true);
+    let bgi = 0;
+    tries = 0;
+    while (bgi < bankGrassTarget && tries < 8000) {
+      tries++;
+      const a = rng() * Math.PI * 2;
+      const r = 8.0 + rng() * 3.15;
+      const x = POND.x + Math.cos(a) * r;
+      const z = POND.z + Math.sin(a) * r;
+      const y = this.world.terrainHeight(x, z);
+      if (y < this.pond.waterY + 0.02 || y > this.pond.waterY + 1.12) continue;
+      if (!this.world.isEnvSpotFree(x, z, 0.06, true)) continue;
+      const s = 0.6 + rng() * 0.42;
+      dummy.position.set(x, y - 0.01, z);
+      dummy.rotation.set(0, rng() * 6.28, 0);
+      dummy.scale.set(s, s * (0.8 + rng() * 0.4), s);
+      dummy.updateMatrix();
+      bankGrass.setMatrixAt(bgi, dummy.matrix);
+      this.tmpColor.setHSL(0.28 + rng() * 0.08, 0.32 + rng() * 0.15, 0.1 + rng() * 0.065);
+      bankGrass.setColorAt(bgi, this.tmpColor);
+      bgi++;
+    }
+    finish(bankGrass, bgi);
+    this.stats.pondGrass = bgi;
+
+    // --- Wildflowers: pale moonpetals dotted around the shore and clearings --
+    const stemGeo = makeFlowerStemGeometry(21);
+    const bloomGeo = makeFlowerBloomGeometry(22);
+    const stemMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, side: THREE.DoubleSide });
+    weatherMaterial(stemMat, 'leaf');
+    addWindSway(stemMat, { amount: 0.1, heightMin: 0.02, heightMax: 0.46, frequency: 2.2 });
+    const bloomMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.5,
+      emissive: 0x2b6c78,
+      emissiveIntensity: 0.5,
+      side: THREE.DoubleSide,
+    });
+    weatherMaterial(bloomMat, 'leaf');
+    addSubsurface(bloomMat, { color: 0xbfe9ff, strength: 0.4, power: 1.8 });
+    this.stats.sssMaterials++;
+    const flowerTarget = 190;
+    const stems = addMesh('flower-stems', stemGeo, stemMat, flowerTarget, false, false);
+    const blooms = addMesh('flower-blooms', bloomGeo, bloomMat, flowerTarget, false, false);
+    let fli = 0;
+    tries = 0;
+    while (fli < flowerTarget && tries < 9000) {
+      tries++;
+      let x = 0;
+      let z = 0;
+      let y = 0;
+      if (fli < 104) {
+        const a = rng() * Math.PI * 2;
+        const r = 9.7 + rng() * 1.8;
+        x = POND.x + Math.cos(a) * r;
+        z = POND.z + Math.sin(a) * r;
+        y = this.world.terrainHeight(x, z);
+        if (y < this.pond.waterY - 0.02 || y > this.pond.waterY + 1.15) continue;
+        if (!this.world.isEnvSpotFree(x, z, 0.06, true)) continue;
+      } else {
+        const a = rng() * Math.PI * 2;
+        const r = 13 + Math.sqrt(rng()) * 58;
+        x = Math.cos(a) * r;
+        z = Math.sin(a) * r;
+        if (!this.world.isEnvSpotFree(x, z, 0.16)) continue;
+        y = this.world.terrainHeight(x, z);
+      }
+      const s = 0.82 + rng() * 0.58;
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(0, rng() * 6.28, (rng() - 0.5) * 0.16);
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      stems.setMatrixAt(fli, dummy.matrix);
+      blooms.setMatrixAt(fli, dummy.matrix);
+      this.tmpColor.setHSL(0.3 + rng() * 0.06, 0.3 + rng() * 0.16, 0.16 + rng() * 0.08);
+      stems.setColorAt(fli, this.tmpColor);
+      const pick = rng();
+      if (pick < 0.62) this.tmpColor.setHSL(0.52 + rng() * 0.07, 0.26 + rng() * 0.26, 0.64 + rng() * 0.16);
+      else if (pick < 0.82) this.tmpColor.setHSL(0.72 + rng() * 0.05, 0.3 + rng() * 0.2, 0.66 + rng() * 0.14);
+      else this.tmpColor.setHSL(0.9 + rng() * 0.04, 0.26 + rng() * 0.18, 0.68 + rng() * 0.14);
+      blooms.setColorAt(fli, this.tmpColor);
+      fli++;
+    }
+    finish(stems, fli);
+    finish(blooms, fli);
+    this.stats.flowers = fli;
+
+    // --- Glowing mushroom clusters around roots and the pond bank ----------
+    const shroomGeo = makeMushroomClusterGeometry(61, 4);
+    const shroomMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.55,
+      vertexColors: true,
+      emissive: 0x1d5560,
+      emissiveIntensity: 0.72,
+    });
+    weatherMaterial(shroomMat, 'leaf');
+    addSubsurface(shroomMat, { color: 0x8fe6d8, strength: 0.46, power: 1.9 });
+    this.stats.sssMaterials++;
+    const shroomTarget = 120;
+    const shrooms = addMesh('moon-mushrooms', shroomGeo, shroomMat, shroomTarget, false, true);
+    let si = 0;
+    tries = 0;
+    while (si < shroomTarget && tries < 8000) {
+      tries++;
+      let x = 0;
+      let z = 0;
+      let y = 0;
+      if (si < 56) {
+        const a = rng() * Math.PI * 2;
+        const r = 8.2 + rng() * 3.0;
+        x = POND.x + Math.cos(a) * r;
+        z = POND.z + Math.sin(a) * r;
+        y = this.world.terrainHeight(x, z);
+        if (y < this.pond.waterY - 0.02 || y > this.pond.waterY + 0.95) continue;
+        if (!this.world.isEnvSpotFree(x, z, 0.08, true)) continue;
+      } else {
+        const a = rng() * Math.PI * 2;
+        const r = 13 + Math.sqrt(rng()) * 66;
+        x = Math.cos(a) * r;
+        z = Math.sin(a) * r;
+        if (!this.world.isEnvSpotFree(x, z, 0.12)) continue;
+        y = this.world.terrainHeight(x, z);
+      }
+      const s = 0.55 + rng() * 0.62;
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(0, rng() * 6.28, 0);
+      dummy.scale.set(s, s * (0.85 + rng() * 0.35), s);
+      dummy.updateMatrix();
+      shrooms.setMatrixAt(si, dummy.matrix);
+      const v = 0.82 + rng() * 0.18;
+      this.tmpColor.setRGB(v * 0.92, v, v * 0.98);
+      shrooms.setColorAt(si, this.tmpColor);
+      si++;
+    }
+    finish(shrooms, si);
+    this.stats.mushrooms = si;
+  }
+
   private buildVolumetricShafts(): void {
     const shaftMat = new THREE.ShaderMaterial({
       name: 'MoonShaft',
@@ -709,9 +1191,12 @@ export class GraphicsFx {
   }
 
   private buildFlashlightBeam(): void {
-    const len = 13;
-    const geo = new THREE.CylinderGeometry(0.09, 2.85, len, 28, 1, true);
-    geo.translate(0, -len / 2, 0);
+    const len = 12;
+    const start = 1.35;
+    // Truncated cone: starts well ahead of the near plane so it never slices
+    // through the camera into view-locked wedges when the player looks around.
+    const geo = new THREE.CylinderGeometry(0.12, 2.45, len, 32, 1, true);
+    geo.translate(0, -len / 2 - start, 0);
     geo.rotateX(Math.PI / 2);
     const mat = new THREE.ShaderMaterial({
       name: 'FlashlightVolume',
@@ -722,14 +1207,14 @@ export class GraphicsFx {
       uniforms: {
         uTime: { value: 0 },
         uColor: { value: new THREE.Color(0xbcd7ff) },
-        uIntensity: { value: 0.032 },
+        uIntensity: { value: 0.022 },
       },
       vertexShader: /* glsl */ `
         varying float vAlong;
         varying vec3 vNormal;
         varying vec3 vViewDir;
         void main() {
-          vAlong = clamp(-position.z / ${len.toFixed(1)}, 0.0, 1.0);
+          vAlong = clamp((-position.z - ${start.toFixed(2)}) / ${len.toFixed(1)}, 0.0, 1.0);
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           vNormal = normalize(normalMatrix * normal);
           vViewDir = normalize(-mv.xyz);
@@ -746,8 +1231,8 @@ export class GraphicsFx {
         varying vec3 vViewDir;
         void main() {
           float facing = abs(dot(normalize(vNormal), normalize(vViewDir)));
-          float softEdge = smoothstep(0.02, 0.52, facing);
-          float along = smoothstep(0.0, 0.07, vAlong) * (1.0 - smoothstep(0.4, 1.0, vAlong));
+          float softEdge = smoothstep(0.03, 0.64, facing);
+          float along = smoothstep(0.0, 0.14, vAlong) * (1.0 - smoothstep(0.36, 1.0, vAlong));
           float grain = 0.74 + 0.26 * sin(vAlong * 23.0 - uTime * 2.1 + vViewDir.x * 17.0) * cos(vAlong * 13.0 + uTime * 1.4);
           float alpha = softEdge * along * grain * uIntensity;
           gl_FragColor = vec4(uColor, alpha);
@@ -756,7 +1241,7 @@ export class GraphicsFx {
     });
     const beam = new THREE.Mesh(geo, mat);
     beam.name = 'flashlight-volume';
-    beam.position.set(0.15, -0.11, -0.14);
+    beam.position.set(0.12, -0.1, 0);
     beam.renderOrder = 5;
     beam.visible = false;
     beam.frustumCulled = false;
@@ -781,14 +1266,14 @@ export class GraphicsFx {
 
   private buildWindParticles(): void {
     // Drifting leaves carried by the wind (instanced quads, CPU transform).
-    const leafGeo = new THREE.PlaneGeometry(0.1, 0.17);
+    const leafGeo = makeWindLeafGeometry();
     const leafMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.85,
       side: THREE.DoubleSide,
     });
     weatherMaterial(leafMat, 'leaf');
-    const leafCount = 64;
+    const leafCount = 110;
     const leaves = new THREE.InstancedMesh(leafGeo, leafMat, leafCount);
     leaves.name = 'wind-leaves';
     leaves.frustumCulled = false;
@@ -811,7 +1296,7 @@ export class GraphicsFx {
     this.stats.leaves = leafCount;
 
     // Fine dust / pollen motes catching the volumetric shafts and beam.
-    const dustCount = 190;
+    const dustCount = 260;
     const base = new Float32Array(dustCount * 3);
     const phase = new Float32Array(dustCount);
     const pos = new Float32Array(dustCount * 3);
@@ -893,7 +1378,7 @@ export class GraphicsFx {
     if (this.flashBeam && this.flashBeamMat) {
       this.flashBeam.visible = flashlightOn && !inRelay;
       this.flashBeamMat.uniforms.uTime.value = time;
-      this.flashBeamMat.uniforms.uIntensity.value = 0.03 + 0.005 * Math.sin(time * 7.3);
+      this.flashBeamMat.uniforms.uIntensity.value = 0.017 + 0.003 * Math.sin(time * 7.3);
     }
 
     // Radiosity bounce light from active campfires.
@@ -997,8 +1482,26 @@ export class GraphicsFx {
         heroTree: this.stats.heroTree,
         segments: this.stats.fractalSegments,
       },
-      instancing: { instancedMeshes: this.stats.instancedMeshes },
-      pbrMaterials: { weatheredMaterials: this.stats.weathered, textureSets: this.stats.weathered > 0 ? 10 : 0 },
+      instancing: {
+        instancedMeshes: this.stats.instancedMeshes,
+        totalInstances: this.stats.totalInstances,
+        fractalTrees: this.stats.instancedTrees,
+        saplings: this.stats.saplings,
+        ferns: this.stats.ferns,
+        flowers: this.stats.flowers,
+        mushrooms: this.stats.mushrooms,
+        logs: this.stats.logs,
+        rubble: this.stats.rubble,
+        wetStones: this.stats.wetStones,
+        pondGrass: this.stats.pondGrass,
+        pebbles: this.stats.pebbles,
+      },
+      pbrMaterials: {
+        weatheredMaterials: this.stats.weathered,
+        textureSets: this.stats.textureSets,
+        physicalMaterials: this.stats.physicalMaterials,
+        textureBuildMs: Object.values(PBR_BUILD_TIMINGS).reduce((a, b) => a + b, 0),
+      },
       weathering: 'Procedural moss, rust, cracks, grain, roof seams, damp pits baked into PBR map sets',
       ambientOcclusion: 'SSAO post-process pass + AO texture maps on weathered materials',
       waterRefraction: { enabled: true, target: 'half-res HDR scene capture sampled through animated ripple normals' },

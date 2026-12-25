@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { POND } from '../data';
 import { mulberry32 } from '../noise';
 import {
@@ -8,6 +9,7 @@ import {
   displaceGeometryNoise,
   weatherMaterial,
 } from './materials';
+import { makeReedClumpGeometry } from './understory';
 import type { World } from '../world';
 
 export interface PondTheme {
@@ -116,10 +118,10 @@ const WATER_FRAG = /* glsl */ `
     float spec = pow(moonAlign, 56.0) * 1.15;
     float sparkle = pow(moonAlign, 12.0) * 0.06;
 
-    vec3 color = mix(refracted, skyReflect, clamp(fresnel * 0.7, 0.0, 0.74));
+    vec3 color = mix(refracted, skyReflect, clamp(fresnel * 0.58, 0.0, 0.64));
     color += uSunColor * (spec + sparkle);
     // Faint moonlit sheen reveals the ripple field even at low viewing angles.
-    color += mix(uSkyHorizon, uSunColor, 0.35) * (0.16 + 0.34 * fresnel);
+    color += mix(uSkyHorizon, uSunColor, 0.35) * (0.08 + 0.22 * fresnel);
 
     // Thin moonlit foam where water laps the shore.
     float shore = smoothstep(uRadius - 0.85, uRadius - 0.08, r);
@@ -151,7 +153,7 @@ const CAUSTIC_FRAG = /* glsl */ `
     }
     c /= 5.0;
     c = 1.17 - pow(c, 1.4);
-    return clamp(pow(abs(c), 7.5) * 0.95, 0.0, 1.0);
+    return clamp(pow(abs(c), 7.5) * 1.15, 0.0, 1.0);
   }
 
   void main() {
@@ -182,7 +184,9 @@ export class PondSystem {
   private resolution = new THREE.Vector2(1, 1);
   private lilyPads: THREE.InstancedMesh | null = null;
   private lilyBase: Array<{ x: number; z: number; s: number; rot: number; phase: number }> = [];
-  private lotusGroup = new THREE.Group();
+  private lotusPetals: THREE.InstancedMesh | null = null;
+  private lotusHearts: THREE.InstancedMesh | null = null;
+  private lotusBase: Array<{ x: number; z: number; s: number; phase: number; rot: number }> = [];
   private fireflies: THREE.Points | null = null;
   private fireflyBase: Float32Array | null = null;
   private fireflyPhase: Float32Array | null = null;
@@ -267,62 +271,70 @@ export class PondSystem {
     this.group.add(caustics);
 
     // --- Submerged procedural pebbles -----------------------------------
-    const pebbleGeo = displaceGeometryNoise(new THREE.IcosahedronGeometry(1, 1), 0.22, 1.8, 37, true);
-    const pebbleMat = new THREE.MeshStandardMaterial({
-      color: 0x9ba7a2,
-      roughness: 0.86,
-      metalness: 0.05,
+    const pebbleGeo = displaceGeometryNoise(new THREE.IcosahedronGeometry(1, 2), 0.2, 1.8, 37, true);
+    const pebbleMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.42,
+      metalness: 0.03,
       flatShading: true,
+      clearcoat: 0.7,
+      clearcoatRoughness: 0.2,
     });
     weatherMaterial(pebbleMat, 'rock');
-    pebbleMat.color.setHex(0x52625f);
-    const pebbleCount = 26;
+    pebbleMat.color.setHex(0xffffff);
+    const pebbleCount = 58;
     const pebbles = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleCount);
     pebbles.receiveShadow = true;
+    pebbles.name = 'pond-pebbles';
     const prng = mulberry32(6011);
     for (let i = 0; i < pebbleCount; i++) {
       const a = prng() * Math.PI * 2;
-      const rr = 1.2 + Math.sqrt(prng()) * 4.7;
+      const rr = 1.0 + Math.sqrt(prng()) * 4.9;
       const x = POND.x + Math.cos(a) * rr;
       const z = POND.z + Math.sin(a) * rr;
-      const s = 0.16 + prng() * 0.26;
+      const s = 0.085 + Math.pow(prng(), 1.4) * 0.3;
       this.dummy.position.set(x, this.floorY + s * 0.22, z);
       this.dummy.rotation.set(prng() * 0.5, prng() * 6.28, prng() * 0.5);
-      this.dummy.scale.set(s * (0.9 + prng() * 0.8), s * 0.42, s * (0.8 + prng() * 0.6));
+      this.dummy.scale.set(s * (0.9 + prng() * 0.8), s * 0.46, s * (0.8 + prng() * 0.6));
       this.dummy.updateMatrix();
       pebbles.setMatrixAt(i, this.dummy.matrix);
+      const v = 0.42 + prng() * 0.3;
+      this.tmpColor.setRGB(v * 0.86, v * 1.0, v * 0.95);
+      pebbles.setColorAt(i, this.tmpColor);
     }
     pebbles.instanceMatrix.needsUpdate = true;
+    if (pebbles.instanceColor) pebbles.instanceColor.needsUpdate = true;
     this.group.add(pebbles);
 
-    // --- Shoreline reeds (instancing + wind + subsurface) ----------------
-    const reedGeo = new THREE.ConeGeometry(0.032, 1.55, 3);
-    reedGeo.translate(0, 0.775, 0);
-    const reedMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, flatShading: true });
+    // --- Shoreline reeds: multi-stem clumps with cattail heads, instanced ---
+    const reedGeo = makeReedClumpGeometry(77, 7);
+    const reedMat = new THREE.MeshStandardMaterial({ color: 0x506e5e, roughness: 0.97, side: THREE.DoubleSide });
     weatherMaterial(reedMat, 'leaf');
-    addWindSway(reedMat, { amount: 0.2, heightMin: 0.08, heightMax: 1.55, frequency: 2.1 });
-    addSubsurface(reedMat, { color: 0x559e78, strength: 0.24, power: 2.2 });
-    const reedCount = 300;
+    reedMat.envMapIntensity = 0.45;
+    addWindSway(reedMat, { amount: 0.12, heightMin: 0.06, heightMax: 1.25, frequency: 2.0 });
+    addSubsurface(reedMat, { color: 0x4a936e, strength: 0.07, power: 2.2 });
+    const reedCount = 380;
     const reeds = new THREE.InstancedMesh(reedGeo, reedMat, reedCount);
+    reeds.name = 'pond-reeds';
     let reedI = 0;
     const rrng = mulberry32(8821);
     let guard = 0;
-    while (reedI < reedCount && guard < 5000) {
+    while (reedI < reedCount && guard < 9000) {
       guard++;
       const a = rrng() * Math.PI * 2;
-      const r = 6.2 + rrng() * 3.1;
+      const r = 6.4 + rrng() * 2.9;
       const x = POND.x + Math.cos(a) * r;
       const z = POND.z + Math.sin(a) * r;
       const y = world.terrainHeight(x, z);
       // Reeds cluster along the wet margin, not in deep water or dry bank.
-      if (y < this.waterY - 0.34 || y > this.waterY + 0.42) continue;
-      const s = 0.55 + rrng() * 0.65;
-      this.dummy.position.set(x, Math.min(y, this.waterY + 0.08), z);
-      this.dummy.rotation.set((rrng() - 0.5) * 0.28, rrng() * 6.28, (rrng() - 0.5) * 0.28);
-      this.dummy.scale.set(s, s * (0.8 + rrng() * 0.75), s);
+      if (y < this.waterY - 0.36 || y > this.waterY + 0.38) continue;
+      const s = 0.74 + rrng() * 0.42;
+      this.dummy.position.set(x, Math.min(y, this.waterY + 0.02) - 0.04, z);
+      this.dummy.rotation.set((rrng() - 0.5) * 0.18, rrng() * 6.28, (rrng() - 0.5) * 0.18);
+      this.dummy.scale.set(s, s * (0.8 + rrng() * 0.4), s);
       this.dummy.updateMatrix();
       reeds.setMatrixAt(reedI, this.dummy.matrix);
-      this.tmpColor.setHSL(0.25 + rrng() * 0.08, 0.26 + rrng() * 0.14, 0.1 + rrng() * 0.06);
+      this.tmpColor.setHSL(0.26 + rrng() * 0.07, 0.34 + rrng() * 0.15, 0.07 + rrng() * 0.04);
       reeds.setColorAt(reedI, this.tmpColor);
       reedI++;
     }
@@ -332,17 +344,21 @@ export class PondSystem {
     this.group.add(reeds);
 
     // --- Floating lily pads + luminous lotus blooms -----------------------
-    const lilyGeo = new THREE.CircleGeometry(0.32, 12, 0.32, Math.PI * 2 - 0.64);
+    const lilyGeo = new THREE.CircleGeometry(0.34, 18, 0.32, Math.PI * 2 - 0.64);
     lilyGeo.rotateX(-Math.PI / 2);
-    const lilyMat = new THREE.MeshStandardMaterial({
+    const lilyMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      roughness: 0.62,
+      roughness: 0.52,
       metalness: 0.02,
       side: THREE.DoubleSide,
+      clearcoat: 0.3,
+      clearcoatRoughness: 0.3,
+      envMapIntensity: 0.5,
     });
     weatherMaterial(lilyMat, 'leaf');
-    addSubsurface(lilyMat, { color: 0x4eae86, strength: 0.24, power: 2.0 });
-    const lilyCount = 22;
+    lilyMat.envMapIntensity = 0.5;
+    addSubsurface(lilyMat, { color: 0x4eae86, strength: 0.16, power: 2.0 });
+    const lilyCount = 34;
     this.lilyPads = new THREE.InstancedMesh(lilyGeo, lilyMat, lilyCount);
     this.lilyPads.receiveShadow = true;
     const lrng = mulberry32(3107);
@@ -355,51 +371,53 @@ export class PondSystem {
       const rot = lrng() * Math.PI * 2;
       const phase = lrng() * Math.PI * 2;
       this.lilyBase.push({ x, z, s, rot, phase });
-      this.tmpColor.setHSL(0.31 + lrng() * 0.07, 0.25 + lrng() * 0.12, 0.08 + lrng() * 0.05);
+      this.tmpColor.setHSL(0.32 + lrng() * 0.06, 0.38 + lrng() * 0.14, 0.065 + lrng() * 0.04);
       this.lilyPads.setColorAt(i, this.tmpColor);
     }
     if (this.lilyPads.instanceColor) this.lilyPads.instanceColor.needsUpdate = true;
     this.surfaceGroup.add(this.lilyPads);
 
-    // Luminous lotus blossoms riding a few of the pads.
+    // Luminous lotus blossoms: two instanced rings of petals plus glowing hearts.
     const lotusMat = new THREE.MeshStandardMaterial({
-      color: 0x8fcbd2,
-      emissive: 0x2c7f8c,
-      emissiveIntensity: 0.6,
-      roughness: 0.4,
+      color: 0x5c8f99,
+      emissive: 0x1a5360,
+      emissiveIntensity: 0.4,
+      roughness: 0.42,
       side: THREE.DoubleSide,
     });
-    addSubsurface(lotusMat, { color: 0x9fe4ee, strength: 0.42, power: 1.8 });
+    addSubsurface(lotusMat, { color: 0x8fd4e0, strength: 0.24, power: 1.8 });
     const heartMat = new THREE.MeshStandardMaterial({
-      color: 0xa8dfe4,
-      emissive: 0x3b98a4,
-      emissiveIntensity: 0.7,
-      roughness: 0.45,
+      color: 0x86b6bd,
+      emissive: 0x2a6f7a,
+      emissiveIntensity: 0.5,
+      roughness: 0.48,
     });
-    const petalGeo = new THREE.ConeGeometry(0.065, 0.27, 4);
-    petalGeo.translate(0, 0.135, 0);
-    for (const idx of [2, 7, 13, 19]) {
-      const base = this.lilyBase[idx % this.lilyBase.length];
-      const flower = new THREE.Group();
-      for (let p = 0; p < 5; p++) {
-        const petal = new THREE.Mesh(petalGeo, lotusMat);
-        const a = (p / 5) * Math.PI * 2;
-        petal.position.set(Math.cos(a) * 0.07, 0.03, Math.sin(a) * 0.07);
-        petal.rotation.order = 'YXZ';
-        petal.rotation.y = -a + Math.PI / 2;
-        petal.rotation.x = 0.72;
-        flower.add(petal);
+    const petalParts: THREE.BufferGeometry[] = [];
+    const addPetalRing = (n: number, radius: number, len: number, width: number, tilt: number, y: number): void => {
+      for (let p = 0; p < n; p++) {
+        const g = new THREE.ConeGeometry(width, len, 5);
+        g.translate(0, len / 2, 0);
+        g.rotateX(tilt);
+        g.translate(0, y, radius);
+        g.rotateY((p / n) * Math.PI * 2 + radius * 9);
+        petalParts.push(g);
       }
-      const heart = new THREE.Mesh(new THREE.IcosahedronGeometry(0.055, 0), heartMat);
-      heart.position.y = 0.09;
-      flower.add(heart);
-      flower.position.set(base.x, this.waterY + 0.075, base.z);
-      flower.scale.setScalar(0.9 + base.s * 0.35);
-      flower.userData.phase = base.phase;
-      flower.userData.baseY = flower.position.y;
-      this.lotusGroup.add(flower);
+    };
+    addPetalRing(8, 0.06, 0.31, 0.078, 0.95, 0.0);
+    addPetalRing(6, 0.035, 0.23, 0.06, 0.58, 0.02);
+    const petalGeo = mergeParts(petalParts, 'Lotus petals');
+    const bloomCount = 7;
+    const petals = new THREE.InstancedMesh(petalGeo, lotusMat, bloomCount);
+    const hearts = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.056, 1), heartMat, bloomCount);
+    petals.name = 'lotus-petals';
+    hearts.name = 'lotus-hearts';
+    for (let b = 0; b < bloomCount; b++) {
+      const base = this.lilyBase[(4 + b * 5) % this.lilyBase.length];
+      this.lotusBase.push({ x: base.x, z: base.z, s: 0.95 + base.s * 0.4, phase: base.phase, rot: base.phase * 0.7 });
     }
-    this.surfaceGroup.add(this.lotusGroup);
+    this.surfaceGroup.add(petals, hearts);
+    this.lotusPetals = petals;
+    this.lotusHearts = hearts;
 
     // --- Fireflies / memory dust above the water --------------------------
     const glowCanvas = document.createElement('canvas');
@@ -437,9 +455,9 @@ export class PondSystem {
     const fMat = new THREE.PointsMaterial({
       map: glowTex,
       color: 0x9fe8f4,
-      size: 0.26,
+      size: 0.19,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.66,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       sizeAttenuation: true,
@@ -494,13 +512,34 @@ export class PondSystem {
     (this.waterMat.uniforms.uSunColor.value as THREE.Color).setHex(theme.sunColor);
     const causticColor = this.tmpColor.setHex(theme.skyHorizon).lerp(new THREE.Color(0x9ff2ff), 0.62);
     (this.causticMat.uniforms.uColor.value as THREE.Color).copy(causticColor);
-    this.causticMat.uniforms.uIntensity.value = inRelay ? 0 : 0.5 + 0.08 * Math.sin(time * 0.7);
-    this.glowLight.intensity = inRelay ? 0 : 2.6 + Math.sin(time * 1.3) * 0.6;
+    this.causticMat.uniforms.uIntensity.value = inRelay ? 0 : 0.72 + 0.1 * Math.sin(time * 0.7);
+    this.glowLight.intensity = inRelay ? 0 : 2.0 + Math.sin(time * 1.3) * 0.45;
     vssSet(this.lilyPads, this.lilyBase, this.waterY, time, inRelay);
-    for (const child of this.lotusGroup.children) {
-      const phase = (child.userData.phase as number) ?? 0;
-      child.position.y = (child.userData.baseY as number) + Math.sin(time * 1.1 + phase) * 0.02;
-      child.rotation.y = Math.sin(time * 0.25 + phase) * 0.25;
+    if (this.lotusPetals && this.lotusHearts) {
+      for (let i = 0; i < this.lotusBase.length; i++) {
+        const b = this.lotusBase[i];
+        const bob = Math.sin(time * 1.1 + b.phase) * 0.022;
+        const drift = inRelay ? 0.0001 : 1;
+        this.dummy.position.set(
+          b.x + Math.sin(time * 0.4 + b.phase) * 0.04,
+          this.waterY + 0.06 + bob,
+          b.z + Math.cos(time * 0.36 + b.phase) * 0.04,
+        );
+        this.dummy.rotation.set(
+          Math.sin(time * 0.9 + b.phase) * 0.03,
+          b.rot + Math.sin(time * 0.25 + b.phase) * 0.3,
+          Math.cos(time * 0.7 + b.phase) * 0.03,
+        );
+        this.dummy.scale.setScalar(b.s * drift);
+        this.dummy.updateMatrix();
+        this.lotusPetals.setMatrixAt(i, this.dummy.matrix);
+        this.dummy.position.y += 0.03 * b.s;
+        this.dummy.scale.setScalar(b.s * drift * (0.9 + Math.sin(time * 1.7 + b.phase) * 0.08));
+        this.dummy.updateMatrix();
+        this.lotusHearts.setMatrixAt(i, this.dummy.matrix);
+      }
+      this.lotusPetals.instanceMatrix.needsUpdate = true;
+      this.lotusHearts.instanceMatrix.needsUpdate = true;
     }
     if (this.fireflies && this.fireflyBase && this.fireflyPhase) {
       const attr = this.fireflies.geometry.attributes.position as THREE.BufferAttribute;
@@ -517,9 +556,17 @@ export class PondSystem {
           this.fireflyBase[i * 3 + 2] + Math.cos(time * 0.37 + p) * 1.1 + Math.sin(time * 0.11 + p * 1.3) * wind * 2.0 * dir.y;
       }
       attr.needsUpdate = true;
-      (this.fireflies.material as THREE.PointsMaterial).opacity = inRelay ? 0 : 0.58 + 0.22 * Math.sin(time * 2.1) + (flashlightOn ? 0.1 : 0);
+      (this.fireflies.material as THREE.PointsMaterial).opacity = inRelay ? 0 : 0.46 + 0.18 * Math.sin(time * 2.1) + (flashlightOn ? 0.08 : 0);
     }
   }
+}
+
+function mergeParts(parts: THREE.BufferGeometry[], label: string): THREE.BufferGeometry {
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  if (!merged) throw new Error(`${label} geometry merge failed`);
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 function vssSet(

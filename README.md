@@ -19,7 +19,8 @@ This is a complete, playable browser vertical slice — a self-contained web gam
 - **Investigate.** Explore Ranger Station 07, Relay Tower 07, the Echo Cabin, and Relay 09. Read notes, play recordings, and collect Echo Core Alpha, Beta, and Gamma.
 - **Finale.** Unlock the Relay with all three cores and confront the Memory Engine. Choose to **Sever the Loop** or **Become the Signal**.
 - **Atmosphere.** Procedural sky, volumetric light shafts, dynamic flashlight shadows, bloom, synthesized ambient audio, and a mission-style field radio.
-- **The Moonwell.** A new pond south-west of camp with a fractal-branching elder tree, a ruined stone circle carved with glowing memory glyphs, mossy boulders, reeds, lily pads, and lotus blooms.
+- **The Moonwell.** A new pond south-west of camp with a fractal-branching elder tree, a ruined stone circle carved with glowing memory glyphs, wet clearcoat shoreline stones, cattail reeds, lily pads, lotus blooms, ferns, wildflowers, fallen logs, and glowing mushrooms.
+- **Dense close-up detail.** 36 instanced meshes draw over 9,500 instances: multi-blade grass clumps, serrated ferns, wildflowers, glowing mushroom clusters, fallen mossy logs, ruin rubble, wet shore stones, floor pebbles, five-tier pine boughs and multi-clump shrubs. The ground uses a 2048 px colour map plus tiled normal, roughness and AO micro-detail.
 - **Persistence.** Progress, builds, memory, and settings save to `localStorage`; resume from the title screen.
 
 ## Rendering and simulation systems
@@ -29,16 +30,16 @@ All fifteen graphics features requested for the game are implemented as real, ac
 | Feature | How it works in AFTERLIGHT |
 | --- | --- |
 | **Noise displacement** | Multi-octave 3D value-noise/fBm displacement on procedural boulders, pond pebbles, and ruin stones; the ground mesh and terrain height field are noise-generated too. The pond surface uses layered GPU sine-wave vertex displacement. |
-| **Procedural modeling** | Every mesh is generated in code: the carved Moonwell basin, boulders, mossy ruin blocks, fractal trees, reeds, lily pads, lotus blossoms, and all existing structures and buildables. No model files are loaded. |
-| **Fractal branching** | A recursive 3D tree generator grows three tree variants (trunk → boughs → branches → leaf clusters) up to four levels deep, used for 48 instanced forest trees and the giant elder tree on the pond's far bank. |
-| **Instancing** | `THREE.InstancedMesh` draws the 470 forest trees, foliage layers, shrubs, 1,500 grass tufts, rocks, fractal branches and canopies, boulders, pebbles, reeds, lily pads, leaves, and more (20 instanced meshes in total). |
-| **PBR materials** | Metallic-roughness `MeshStandardMaterial` throughout, driven by generated albedo, normal, roughness, and AO maps; plus a PMREM environment map for image-based specular/diffuse response. |
-| **Weathering** | A procedural PBR texture generator bakes wood grain, roof seams, stone pits/veins, moss and lichen, metal rust, and fabric weave. It is applied to every opaque standard material in the world (160+ materials) through `weatherSceneMaterials`. |
-| **Ambient occlusion** | An `SSAOPass` runs in the HDR post chain, and weathered materials also sample generated AO maps. |
+| **Procedural modeling** | Every mesh is generated in code: the carved Moonwell basin, boulders, wet shore stones, mossy ruin blocks and rubble, fractal trees with buttress roots, multi-blade grass and fern clumps, wildflowers, cattail reeds, lily pads, lotus blossoms, glowing mushrooms, fallen logs, and all existing structures and buildables. No model files are loaded. |
+| **Fractal branching** | A recursive 3D tree generator grows three tree variants (trunk → boughs → branches → satellite leaf sprays) up to four levels deep, used for 48 instanced forest trees plus 18 saplings. The elder tree on the pond's far bank uses a fifth recursion level and 14 instanced memory pods. |
+| **Instancing** | `THREE.InstancedMesh` draws 36 meshes and over 9,500 instances: 470 five-tier forest trees, shrubs built from leaf clumps, 3,600 grass clumps, 660 ferns, 190 wildflowers, 120 mushroom clusters, 16 fallen logs, 18 ruin blocks, 88 wet shore stones, 150 pebbles, rocks, fractal branches and canopies, 58 pond pebbles, 380 reed clumps, lily pads, instanced lotus petals, wind leaves, and more. |
+| **PBR materials** | Metallic-roughness `MeshStandardMaterial` throughout, driven by 12 procedural PBR texture sets (up to 512 px albedo, normal, roughness and AO maps), plus clearcoat `MeshPhysicalMaterial` for wet shoreline stones, pond pebbles, floor pebbles, lily pads, and mossy boulders. A PMREM environment map adds image-based specular and diffuse response, and the terrain adds tiled ground micro-relief. |
+| **Weathering** | The PBR generator bakes deep bark plates and lichen, overlapping slate shingle courses with mossy lips, wood grain/splits/knots, stone strata with cracks and moss, concrete formwork seams, brushed metal with rust blooms, leaf veins, and fabric weave. It is applied to every opaque standard material in the world (161 materials) through `weatherSceneMaterials`. |
+| **Ambient occlusion** | An `SSAOPass` runs in the HDR post chain, and weathered materials also sample generated AO maps. Transparent light volumes, water, and glow meshes are masked out of the SSAO/Bokeh depth pre-passes, so the handheld flashlight cone leaves no dark shapes on screen. |
 | **Water refraction** | The Moonwell water is a custom shader. Each frame the scene is captured without the surface into a separate HDR target, then sampled with animated ripple-normal UV offsets and chromatic dispersion. Fresnel sky reflection, absorption tint, shore foam, and moon glints complete the surface. |
 | **Caustics** | An animated five-layer caustic pattern is projected across the pond bed and submerged pebbles (additive shader), and it is visible through the refracting surface. |
-| **Subsurface scattering** | A shader-level view-dependent translucency/back-light term is injected into foliage, grass, shrubs, fractal canopies, reeds, lily pads, lotus petals, glowing mushrooms, and memory pods, so thin surfaces glow when lit from behind or at grazing angles. |
-| **Wind simulation** | A global wind field slowly veers and gusts. It drives GPU vertex sway on tree trunks, canopies, shrubs, grass, reeds, and branches, plus 64 drifting instanced leaves and 190 dust motes, and modulates pond ripples. |
+| **Subsurface scattering** | A shader-level view-dependent translucency/back-light term is injected into 14 materials: foliage, grass, ferns, shrubs, fractal canopies, reeds, lily pads, lotus petals, wildflowers, glowing mushrooms, and memory pods, so thin surfaces glow when lit from behind or at grazing angles. |
+| **Wind simulation** | A global wind field slowly veers and gusts. It drives GPU vertex sway on tree trunks, canopies, shrubs, grass, ferns, wildflowers, reeds, and branches, plus 110 drifting instanced leaves and 260 dust motes, and modulates pond ripples. |
 | **Volumetric light** | Twelve two-plane volumetric moon shafts with soft edges, vertical falloff, and flowing noise fill the forest and pond clearing. The flashlight adds a soft volumetric cone with view-angle edge fade and grain. Both are theme-tinted each night. |
 | **Global illumination** | An image-based light probe (PMREM baked from a procedural night environment with moon, water-glow, and ember cards) lights all PBR surfaces; four dynamic radiosity bounce lights pick up the colour and position of active campfires; bloom and subsurface terms scatter that light. |
 | **Depth of field** | A `BokehPass` (with smooth dynamic focus) runs after bloom: focused around 8 m while exploring, 4.8 m in the Relay interior, and more cinematic on the title screen. |
@@ -96,7 +97,8 @@ src/ui.ts           HUD, modals, journal, workbench, notes, endings
 src/data.ts         Build costs, clues, radio script, night metadata, endings
 src/audio.ts        Procedural Web Audio soundscape and SFX
 src/textures.ts     Canvas-generated textures
-src/gfx/materials.ts     Procedural PBR/weathering maps, wind and subsurface shader injection, noise displacement
+src/gfx/materials.ts     Procedural PBR/weathering maps (12 sets), wind and subsurface shader injection, noise displacement
+src/gfx/understory.ts    Procedural geometry builders for grass clumps, ferns, flowers, reeds, pine boughs, shrubs, logs, mushrooms, stones, rubble
 src/gfx/water.ts         Moonwell pond: refraction target, caustics, reeds, lily pads, lotus, fireflies
 src/gfx/environment.ts   Fractal trees, boulders, ruin circle, volumetric shafts, flashlight beam, GI bounce lights, wind particles, debug stats
 src/gfx/post.ts          Colour grading shader
@@ -106,6 +108,6 @@ docs/               Built static site published by GitHub Pages
 
 ## Notes for testers
 
-A small QA hook is exposed at `window.__afterlight` for automated checks: `startFresh()`, `teleport(x, z, yawDeg?, pitchDeg?)`, `lookAt(x, z, worldY)`, `give(key, n)`, `setNight(n)`, `openBuild()`, `place()`, `pulse()`, `chooseEnding(id)`, and `graphics()` (live rendering-system diagnostics and post-pass list).
+A small QA hook is exposed at `window.__afterlight` for automated checks: `startFresh()`, `teleport(x, z, yawDeg?, pitchDeg?)`, `lookAt(x, z, worldY)`, `give(key, n)`, `setNight(n)`, `openBuild()`, `place()`, `pulse()`, `chooseEnding(id)`, and `graphics()` (live rendering-system diagnostics, instance counts, PBR/texture stats, and post-pass list).
 
 Best played on a desktop browser with hardware acceleration and headphones. Mouse capture and low-latency WebGL make the experience much smoother than software rendering.

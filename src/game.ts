@@ -279,7 +279,7 @@ export class Game {
     this.ssao.output = SSAOPass.OUTPUT.Default;
     this.composer.addPass(this.ssao);
 
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.5, 0.6, 0.72);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.42, 0.5, 0.76);
     this.composer.addPass(this.bloom);
 
     this.bokeh = new BokehPass(this.scene, this.camera, {
@@ -293,6 +293,12 @@ export class Game {
 
     this.colorGrade = new ShaderPass(ColorGradeShader);
     this.composer.addPass(this.colorGrade);
+
+    // Transparent light volumes (flashlight cone, moon shafts), water and
+    // glowing sprites must not write into the SSAO normal/depth or Bokeh depth
+    // buffers. Otherwise they leave dark, view-locked silhouettes on screen.
+    this.maskTransparentInDepthPass(this.ssao);
+    this.maskTransparentInDepthPass(this.bokeh);
 
     this.ui = new UI({
       onStartNew: () => this.handleStartNew(),
@@ -394,6 +400,35 @@ export class Game {
     window.addEventListener('mouseup', () => {
       this.dragging = false;
     });
+  }
+
+  /**
+   * Hide transparent helper geometry only while a depth/normal pre-pass runs.
+   * The main beauty pass still renders every effect.
+   */
+  private maskTransparentInDepthPass(pass: SSAOPass | BokehPass): void {
+    const target = pass as unknown as { render: (...args: unknown[]) => void };
+    const original = target.render.bind(pass);
+    const scene = this.scene;
+    target.render = (...args: unknown[]) => {
+      const hidden: THREE.Object3D[] = [];
+      scene.traverse((obj) => {
+        if (!obj.visible) return;
+        const mesh = obj as THREE.Mesh;
+        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        const mats = Array.isArray(mat) ? mat : mat ? [mat] : [];
+        const transparent = mats.some((m) => m.transparent);
+        if ((mesh.isMesh && transparent) || obj.userData.noPostDepth === true) {
+          hidden.push(obj);
+        }
+      });
+      for (const o of hidden) o.visible = false;
+      try {
+        original(...args);
+      } finally {
+        for (const o of hidden) o.visible = true;
+      }
+    };
   }
 
   private handleResize(): void {
